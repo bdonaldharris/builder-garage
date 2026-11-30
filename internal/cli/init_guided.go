@@ -971,6 +971,15 @@ func describeConfiguration(cfg projectConfig) []summaryLine {
 	} else {
 		add("project.release_branch", def("none; no hotfix path"))
 	}
+	if pc.Stacks != nil && len(*pc.Stacks) > 0 {
+		var stacks []string
+		for _, s := range *pc.Stacks {
+			stacks = append(stacks, fmt.Sprintf("#%d %s", s.RegistryIssue, s.State))
+		}
+		add("project.stacks", strings.Join(stacks, ", "))
+	} else {
+		add("project.stacks", def("none; stacked pull requests disabled"))
+	}
 	if cfg.Tooling != nil && cfg.Tooling.SkillTargets != nil && len(*cfg.Tooling.SkillTargets) > 0 {
 		var t []string
 		for _, target := range *cfg.Tooling.SkillTargets {

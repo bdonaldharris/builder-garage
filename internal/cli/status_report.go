@@ -206,7 +206,7 @@ func addKindLine(s *statusSection, in statusInputs) {
 	case k.declared && !k.valid:
 		s.add(labelChecked, "pull-request kind: declared %s, MISMATCH: %s; every implementation gate below is evaluated", k.kind, k.problem)
 	case k.declared && k.valid && k.stack:
-		s.add(labelChecked, "pull-request kind: implementation, declared, with a registered #192 stack destination")
+		s.add(labelChecked, "pull-request kind: implementation, declared, with a registered destination in stack #%d", in.stack.RegistryIssue)
 	case k.declared:
 		s.add(labelChecked, "pull-request kind: %s, declared, with a base and head a %s permits", k.kind, k.kind)
 	case k.kind != "":
@@ -461,6 +461,8 @@ func buildPRReport(r *statusReport, in statusInputs) {
 			s.add(labelChecked, "stack maintenance declaration matches registry entry: %s", in.stack.RegistryURL)
 		case in.stack.Valid:
 			s.add(labelChecked, "stack dependency declaration matches registry entry: %s", in.stack.RegistryURL)
+		case in.stack.Historical:
+			s.add(labelChecked, "stack declaration is historical only: %s (registry: %s)", in.stack.Problem, in.stack.RegistryURL)
 		default:
 			s.add(labelChecked, "stack declaration is not eligible: %s", in.stack.Problem)
 		}
@@ -871,7 +873,7 @@ func addConfigSection(r *statusReport, in statusInputs) {
 		k := in.kind
 		switch {
 		case k != nil && k.stack && k.valid:
-			s.add(labelChecked, "the pull request targets registered stack branch %s under the #192 exception", in.Item.BaseRefName)
+			s.add(labelChecked, "the pull request targets registered branch %s of stack #%d (E12)", in.Item.BaseRefName, in.stack.RegistryIssue)
 		case in.Item.BaseRefName == want:
 			s.add(labelChecked, "the pull request targets the configured integration branch")
 		case k != nil && k.declared && k.valid && (k.kind == kindPromotion || k.kind == kindHotfix):

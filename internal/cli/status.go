@@ -141,10 +141,23 @@ func statusReportFor(ctx context.Context, number int, env statusEnv) (*statusRep
 		configProblem = oneLine(err.Error())
 	}
 
+	// The checkout's stack configuration (E12) only chooses what the primary
+	// read includes; the trusted copy read from GitHub decides eligibility.
+	var stacks []stackConfig
+	planIntegration := ""
+	if cfg != nil {
+		planIntegration, _, _ = configuredBranches(statusInputs{Config: cfg})
+		if cfg.Project != nil && cfg.Project.Stacks != nil {
+			stacks = *cfg.Project.Stacks
+		}
+	}
 	var item *ghItem
 	ghRepo, err := githubRepository(ctx, repo.TopLevel, env.Git)
 	if err == nil {
-		item, err = fetchStatusItem(ctx, env.GH, ghRepo, number)
+		item, err = fetchStatusItem(ctx, env.GH, ghRepo, number, newStackReadPlan(stacks, planIntegration))
+	}
+	if err == nil {
+		item.StackConfigs = stacks
 	}
 	if errors.Is(err, errStatusNotFound) {
 		return nil, fmt.Errorf("%s/%s #%d: %w", ghRepo.Owner, ghRepo.Name, number, errStatusNotFound)

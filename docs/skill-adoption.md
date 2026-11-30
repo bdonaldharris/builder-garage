@@ -40,6 +40,7 @@ garage init \
   --product-intent-acceptor "Workflow Owner" \
   --manual go@0.1 \
   --release-branch main \
+  --stack 192:suspended:bdonaldharris \
   --skill-target claude-code@2.1.277@2026-11-12 \
   --skill-target codex@0.137.0@2026-11-12 \
   --skill-target copilot-cli@1.0.93-1@2026-11-12 \
@@ -59,6 +60,7 @@ The canonical skills read these values from the configuration, at the extension 
 | Suggestions backlog ([E7](extension-points.md#e7-improvement-suggestions-backlog)) | Non-blocking review observations and dogfooding friction go to the configured issue. A suggestion authorizes nothing until it is promoted into a separately scoped issue. | [#22 decision](https://github.com/bdonaldharris/builder-garage/issues/22#issuecomment-6830592571) (item 5) |
 | Human authorities ([E8](extension-points.md#e8-human-authorities)) | The configured roles are explained in [GOVERNANCE: Workflow Owner](../GOVERNANCE.md#workflow-owner) and [GOVERNANCE: Review requirements](../GOVERNANCE.md#review-requirements). | [#8 decision](https://github.com/bdonaldharris/builder-garage/issues/8#issuecomment-6817923896) (item 1), #18 |
 | Release branch ([E11](extension-points.md#e11-release-branch)) | `main`. Only a hotfix-designated issue branches from it and targets it, and a release candidate is promoted into it. Every gate still applies. | [D-A decision on #120](https://github.com/bdonaldharris/builder-garage/issues/120#issuecomment-6984929399), [GOVERNANCE: Hotfixes and staging synchronization](../GOVERNANCE.md#hotfixes-and-staging-synchronization) |
+| Stacked pull requests ([E12](extension-points.md#e12-stacked-pull-requests)) | One stack, #192, the GitLab initiative, listed as `suspended` with the lead maintainer's GitHub login as its registry authority. Its frozen records are read as history and grant no stack destination; no stack is active. | [#224 readiness](https://github.com/bdonaldharris/builder-garage/issues/224#issuecomment-7280099230), clarification 2; [decision D4 on #223](https://github.com/bdonaldharris/builder-garage/issues/223#issuecomment-7279774232); [Stacked pull requests](stacked-pull-requests.md) |
 | Skill targets ([tooling](tooling-configuration.md)) | The harness targets Builder Garage's maintainer uses, as confirmed by the #37 load test. They grant no workflow authority. | [#37 decision](https://github.com/bdonaldharris/builder-garage/issues/37#issuecomment-6837792244) |
 
 ## Other project deltas

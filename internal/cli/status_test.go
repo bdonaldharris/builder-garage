@@ -49,7 +49,7 @@ func fixtureGH(t *testing.T, data []byte) ghRunner {
 func loadFixtureItem(t *testing.T, data []byte) *ghItem {
 	t.Helper()
 	item, err := fetchStatusItem(context.Background(), fixtureGH(t, data),
-		ghRepository{Host: "github.com", Owner: "o", Name: "r"}, 1)
+		ghRepository{Host: "github.com", Owner: "o", Name: "r"}, 1, stackReadPlan{})
 	if err != nil {
 		t.Fatalf("fetchStatusItem: %v", err)
 	}
@@ -376,7 +376,7 @@ func TestReadOnlyGHRefusesEverythingButAQuery(t *testing.T) {
 	_, err := fetchStatusItem(context.Background(), func(_ context.Context, args ...string) ([]byte, []byte, error) {
 		sent = args
 		return fixtureBytes(t, "pr46"), nil, nil
-	}, ghRepository{Host: "github.com", Owner: "o", Name: "r"}, 46)
+	}, ghRepository{Host: "github.com", Owner: "o", Name: "r"}, 46, stackReadPlan{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +404,7 @@ func TestFetchStatusItemErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := fetchStatusItem(context.Background(), func(context.Context, ...string) ([]byte, []byte, error) {
 				return []byte(tc.stdout), []byte(tc.stderr), tc.err
-			}, repo, 1)
+			}, repo, 1, stackReadPlan{})
 			var unavailable ghUnavailable
 			if !errors.As(err, &unavailable) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want ghUnavailable containing %q", err, tc.want)
@@ -415,7 +415,7 @@ func TestFetchStatusItemErrors(t *testing.T) {
 	notFound := `{"data":{"repository":{"issueOrPullRequest":null}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an issue or pull request with the number of 9."}]}`
 	_, err := fetchStatusItem(context.Background(), func(context.Context, ...string) ([]byte, []byte, error) {
 		return []byte(notFound), []byte("gh: Could not resolve"), errors.New("exit status 1")
-	}, repo, 9)
+	}, repo, 9, stackReadPlan{})
 	if !errors.Is(err, errStatusNotFound) {
 		t.Fatalf("error = %v, want errStatusNotFound", err)
 	}
@@ -666,23 +666,23 @@ func TestRunStatusDoesNotRecomputeInAPartialClone(t *testing.T) {
 
 func TestMergeStatusReferenceIssuesSeparatesRegistry(t *testing.T) {
 	registry := ghComment{URL: "registry"}
-	item := &ghItem{StackRegistryFetched: true, StackRegistryComments: []ghComment{registry}}
+	item := &ghItem{StackRegistries: map[int]stackRegistryRead{legacyStackProgramIssue: {Fetched: true, Comments: []ghComment{registry}}}}
 	issues := []ghClosingIssue{
-		{Number: stackProgramIssue, Comments: ghComments{Nodes: []ghComment{{URL: "issue-192"}}}},
+		{Number: legacyStackProgramIssue, Comments: ghComments{Nodes: []ghComment{{URL: "issue-192"}}}},
 		{Number: 302, Comments: ghComments{Nodes: []ghComment{{URL: "issue-302"}}}},
 	}
 
 	mergeStatusReferenceIssues(item, issues, map[int]bool{302: true})
-	if !item.StackRegistryFetched || len(item.StackRegistryComments) != 1 || item.StackRegistryComments[0].URL != "registry" {
+	if read := item.StackRegistries[legacyStackProgramIssue]; !read.Fetched || len(read.Comments) != 1 || read.Comments[0].URL != "registry" {
 		t.Fatalf("primary registry evidence was not retained separately: %+v", item)
 	}
 	if len(item.BodyIssues) != 1 || item.BodyIssues[0].Number != 302 {
 		t.Fatalf("body governing issues = %+v, want only issue 302", item.BodyIssues)
 	}
 
-	item = &ghItem{StackRegistryFetched: true, StackRegistryComments: []ghComment{registry}}
-	mergeStatusReferenceIssues(item, issues, map[int]bool{stackProgramIssue: true})
-	if len(item.BodyIssues) != 1 || item.BodyIssues[0].Number != stackProgramIssue {
+	item = &ghItem{StackRegistries: map[int]stackRegistryRead{legacyStackProgramIssue: {Fetched: true, Comments: []ghComment{registry}}}}
+	mergeStatusReferenceIssues(item, issues, map[int]bool{legacyStackProgramIssue: true})
+	if len(item.BodyIssues) != 1 || item.BodyIssues[0].Number != legacyStackProgramIssue {
 		t.Fatalf("named #192 issue was not preserved: %+v", item.BodyIssues)
 	}
 }
