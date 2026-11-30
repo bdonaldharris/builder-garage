@@ -8,7 +8,9 @@ Manuals are maintained technical guidance on how software built with a particula
 | --- | --- | --- |
 | [ASP.NET Core](aspnetcore.md) | 0.1 (provisional) | Not adopted by Builder Garage |
 | [C# / .NET](dotnet.md) | 0.1 (provisional) | Not adopted by Builder Garage |
+| [FastAPI](fastapi.md) | 0.1 (provisional) | Not adopted by Builder Garage |
 | [Go](go.md) | 0.1 (provisional) | [Builder Garage Go Manual](../docs/go-manual.md) |
+| [JavaScript](javascript.md) | 0.1 (provisional) | Not adopted by Builder Garage |
 | [Python](python.md) | 0.1 (provisional) | Not adopted by Builder Garage |
 
 ## How manuals are used
