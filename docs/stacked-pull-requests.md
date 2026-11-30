@@ -76,6 +76,18 @@ The latest counted record always governs. A registry is never edited: every chan
 
 ## Feature pull requests
 
+### Before an implementation PR exists
+
+Run `garage status <governing issue>` to determine trusted enrollment and the destination before starting implementation. It uses the same trusted configuration and authorized registry as PR status, matching the issue's number rather than references in its body. No early or draft PR is needed.
+
+The report names the stack and lifecycle state, sequence, registered implementation branch, direct prerequisite and its bound PR when present. It distinguishes the **planned initial destination**, the registry's prerequisite branch, from the **currently permitted target** under mechanically verified stack routing conditions. The latter may change after a predecessor merges. A missing prerequisite binding, invalid or unreadable predecessor chain, untrusted configuration, invalid registry, or overlapping or unknown active membership grants no eligible stack destination and reports the reason. Suspended enrollment is history only; completed stacks are not read. Issues outside resolved active stacks retain ordinary behavior.
+
+The report does not certify predecessor completion, independent approval, artifact availability or equivalence, live protection, or human authorization. Those procedural requirements and any issue-specific dependency or integration hold remain in force. A planned branch is not proof that the branch exists. A mechanically permitted target alone authorizes no implementation or integration.
+
+Issue status reads the trusted configuration and registries in its primary query and any registered predecessor PRs in at most one shared follow-up, preserving the #137 read limit. It never fabricates the issue's future PR or requests missing PR numbers.
+
+### After independent implementation approval
+
 - **Branch and kind.** A feature branch starts from its registered direct prerequisite. Its PR is kind `implementation`, and names exactly its registered governing issue.
 - **Target.** It targets the prerequisite's branch until the prerequisite PR merges. Afterward, its permitted target is the branch the prerequisite's change merged into, followed through any later merge of that branch, ending at E1.
 - **Declaration.** The PR body carries this declaration, kept accurate through merge, because status reads only the current body:

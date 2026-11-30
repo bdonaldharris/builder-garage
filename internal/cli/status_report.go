@@ -363,6 +363,7 @@ func evaluateImplementationReview(s *statusSection, records []workflowRecord) st
 
 func buildIssueReport(r *statusReport, in statusInputs) {
 	it := in.Item
+	destination := addIssueStackSection(r, in)
 	s := r.section("State")
 	closed := ""
 	if it.ClosedAt != nil {
@@ -405,11 +406,51 @@ func buildIssueReport(r *statusReport, in statusInputs) {
 	switch {
 	case it.State != "OPEN":
 		n.add(labelInfo, "none: the issue is %s", strings.ToLower(it.State))
+	case destination != nil && destination.Problem != "":
+		n.add(labelInfo, "no stack implementation destination is currently eligible: %s", destination.Problem)
 	case len(linked) > 0:
 		n.add(labelInfo, "the pull-request sequence governs from here; run \"garage status %d\"", linked[len(linked)-1].Number)
 	default:
 		n.add(labelInfo, "%s", next)
 	}
+}
+
+func addIssueStackSection(r *statusReport, in statusInputs) *issueStackDestination {
+	if in.Config == nil {
+		return nil // Existing configuration diagnostics still apply.
+	}
+	integration, release, _ := configuredBranches(in)
+	destination := stackDestinationForIssue(in.Item, in.Item.RepositoryIdentity, integration, release)
+	if destination == nil {
+		return nil
+	}
+	s := r.section("Stack enrollment and destination (E12)")
+	if entry := destination.Entry; entry != nil {
+		stack := destination.Stack
+		s.add(labelChecked, "registered in stack #%d (%s), sequence %d; registry: %s",
+			stack.Config.RegistryIssue, stack.Config.State, entry.Sequence, stack.Record.URL)
+		s.add(labelChecked, "registered implementation branch: %s", entry.Branch)
+		prerequisite := entry.DirectPrerequisite
+		if prerequisite.Issue == 0 {
+			s.add(labelChecked, "registered direct prerequisite: integration branch %s", prerequisite.Branch)
+		} else {
+			s.add(labelChecked, "registered direct prerequisite: issue #%d, branch %s", prerequisite.Issue, prerequisite.Branch)
+			if number := prerequisite.pullRequestNumber(); number > 0 {
+				s.add(labelChecked, "registered prerequisite PR: #%d", number)
+			} else {
+				s.add(labelChecked, "prerequisite PR binding is missing")
+			}
+		}
+		s.add(labelInfo, "planned initial destination: %s (registry plan; not an eligibility grant)", prerequisite.Branch)
+	}
+	if destination.Problem != "" {
+		s.add(labelChecked, "no currently eligible stack destination: %s", destination.Problem)
+	} else {
+		s.add(labelChecked, "currently permitted target: %s (eligible under verified stack routing conditions only)", destination.Target)
+	}
+	s.add(labelInfo, "procedural requirements remain: complete predecessor implementation, independent approval, artifact availability and equivalence, live branch protection, and human authorization; status does not certify these")
+	s.add(labelInfo, "a destination report does not authorize implementation, integration, or an early/draft PR; issue-specific dependency and integration holds still apply")
+	return destination
 }
 
 func linkedContains(linked []ghLinkedPR, number int) bool {
