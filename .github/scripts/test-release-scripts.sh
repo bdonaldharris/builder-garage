@@ -14,6 +14,8 @@
 #   - check-release-dist.sh requires the macOS installer packages by default,
 #     and only the files GoReleaser builds with its goreleaser set, and
 #     refuses an unknown set (#179);
+#   - check-channel-cask.sh requires both Linux and macOS cask stanzas, and
+#     pins exactly their release archives to the checksum manifest (#124);
 #   - macos-installer-identity.sh selects only a valid Developer ID Installer
 #     identity for Team ID 38397A2FG6, refuses any other, and names a matching
 #     identity that is present but not valid; build-macos-package.sh looks it
@@ -38,8 +40,11 @@
 #     fails without publishing when one never appears. npm-publish.sh and
 #     check-npm-install.sh --registry give the wait step each of the
 #     launcher's platform packages as a separate, valid name, and
-#     npm-publish.sh publishes the launcher after them (#186). The launcher
-#     and package-name checks need node, and are skipped without it.
+#     npm-publish.sh publishes the launcher after them (#186). An already-
+#     published platform package is skipped when it matches, and publication
+#     continues to the launcher; one that differs fails the run, and no
+#     launcher is published (#189). The launcher and package-name checks need
+#     node, and are skipped without it.
 # CI runs it on every pull request. It runs on macOS and Linux.
 
 set -eu
@@ -169,6 +174,60 @@ refuses "inventory refuses a partial version" sh "$inv" 0.2
 refuses "inventory refuses two pre-release dashes" sh "$inv" 0.2.0-rc-1
 refuses "inventory refuses an unknown selection" sh "$inv" 0.2.0 binaries
 
+# check-channel-cask.sh
+check_cask=$scripts/check-channel-cask.sh
+cask_version=0.5.0
+cask_repo=example/garage
+cask_sha=$(printf '%064d' 0)
+cask_manifest=$work/cask-checksums.txt
+for name in $(sh "$inv" "$cask_version" archives | grep -E '_(linux|darwin)_'); do
+	printf '%s *%s\n' "$cask_sha" "$name" >>"$cask_manifest"
+done
+cask=$work/garage.rb
+cat >"$cask" <<EOF
+cask "garage" do
+  version "$cask_version"
+  on_macos do
+    on_arm do
+      sha256 "$cask_sha"
+      url "https://github.com/$cask_repo/releases/download/v#{version}/garage_#{version}_darwin_arm64.tar.gz"
+    end
+    on_intel do
+      sha256 "$cask_sha"
+      url "https://github.com/$cask_repo/releases/download/v#{version}/garage_#{version}_darwin_amd64.tar.gz"
+    end
+  end
+  on_linux do
+    on_arm do
+      sha256 "$cask_sha"
+      url "https://github.com/$cask_repo/releases/download/v#{version}/garage_#{version}_linux_arm64.tar.gz"
+    end
+    on_intel do
+      sha256 "$cask_sha"
+      url "https://github.com/$cask_repo/releases/download/v#{version}/garage_#{version}_linux_amd64.tar.gz"
+    end
+  end
+  binary "garage"
+end
+EOF
+accepts "cask pins Linux and macOS archives to the manifest" \
+	sh "$check_cask" "$cask" "$cask_manifest" "$cask_version" "$cask_repo"
+no_macos=$work/no-macos.rb
+sed '/^  on_macos do$/d' "$cask" >"$no_macos"
+refuses "cask refuses a missing macOS stanza" \
+	sh "$check_cask" "$no_macos" "$cask_manifest" "$cask_version" "$cask_repo"
+bad_cask_manifest=$work/cask-checksums-bad.txt
+sed "s/^$cask_sha \\*garage_${cask_version}_darwin_arm64.tar.gz/$(printf '%064d' 1) *garage_${cask_version}_darwin_arm64.tar.gz/" \
+	"$cask_manifest" >"$bad_cask_manifest"
+refuses "cask refuses a checksum that differs from the manifest" \
+	sh "$check_cask" "$cask" "$bad_cask_manifest" "$cask_version" "$cask_repo"
+extra_cask=$work/extra-cask.rb
+cp "$cask" "$extra_cask"
+printf '  sha256 "%s"\n  url "https://github.com/%s/releases/download/v%s/garage_%s_windows_amd64.zip"\n' \
+	"$cask_sha" "$cask_repo" "$cask_version" "$cask_version" >>"$extra_cask"
+refuses "cask refuses an unexpected Windows download" \
+	sh "$check_cask" "$extra_cask" "$cask_manifest" "$cask_version" "$cask_repo"
+
 # install.sh's release mode names the archive with release-inventory.sh's
 # rule: the piped installer has no checkout, so it carries its own copy.
 installer=$scripts/../../install.sh
@@ -273,7 +332,6 @@ else
 	refuses "notarization check refuses to run off macOS" sh "$notary" "$bin" 38397A2FG6
 fi
 
-# npm-packages.sh, npm-dist-tag.sh, npm-publish.sh, and the npm launcher
 # check-release-dist.sh: which inventory files a dist must hold (#179).
 # A fake GoReleaser dist for inventory v3: the six archives, each holding a
 # real (tiny) Go executable, the four Linux packages, and their manifest, but
@@ -459,6 +517,7 @@ else
 	echo "skip the find-identity invocation checks: not macOS"
 fi
 
+# npm-packages.sh, npm-dist-tag.sh, npm-publish.sh, and the npm launcher
 npmpk=$scripts/npm-packages.sh
 disttag=$scripts/npm-dist-tag.sh
 npmpub=$scripts/npm-publish.sh
@@ -628,6 +687,20 @@ publish)
 	printf '%s\n' "$spec" >>"$NPM_STUB_PUBLISHED"
 	;;
 install) echo install >>"$NPM_STUB_INSTALL"; exit 97 ;;
+pack)
+	# The published copy of NAME@VERSION, as a .tgz in the current directory,
+	# made from NPM_STUB_PACK_FROM's generated package of the same name. The
+	# package named by NPM_STUB_MISMATCH gets a different executable.
+	name=${2%@*}
+	base=${name#@buildergarage/}
+	tmp=$(mktemp -d)
+	cp -R "$NPM_STUB_PACK_FROM/$base" "$tmp/package"
+	if [ "$2" = "${NPM_STUB_MISMATCH:-}" ]; then
+		printf 'not the generated executable\n' >"$tmp/package/bin/garage"
+	fi
+	tar -czf "buildergarage-$base-${2##*@}.tgz" -C "$tmp" package
+	rm -rf "$tmp"
+	;;
 *) exit 97 ;;
 esac
 EOF
@@ -682,6 +755,47 @@ if command -v node >/dev/null 2>&1; then
 		pass "registry install proceeds to npm install once every platform package is served"
 	else
 		fail "registry install proceeds to npm install once every platform package is served"
+	fi
+
+	# The already-published path, which recovers a partial publication (#189).
+	# The four platform packages are already served at 9.8.7. When each
+	# published copy matches the generated package, none is published again,
+	# and processing continues: the launcher is published, once.
+	ad=$work/npm-already
+	mkdir -p "$ad"
+	printf '%s\n' "$platform_specs" >"$ad/served"
+	accepts "npm-publish recovers when the platform packages are already published and match" \
+		env NPM_STUB_VIEWS="$ad/views" NPM_STUB_SERVED="$ad/served" NPM_STUB_PUBLISHED="$ad/published" \
+		NPM_STUB_INSTALL="$ad/install" NPM_STUB_DEPS_JSON='{}' NPM_STUB_PACK_FROM="$work/npm" \
+		GARAGE_NPM_WAIT_ATTEMPTS=1 GARAGE_NPM_WAIT_SECONDS=0 \
+		PATH="$work/npm-names-stub:$PATH" sh "$npmpub" "$work/npm" latest
+	check_eq "npm-publish skips each matching already-published platform package" \
+		"$(grep -c 'is already published, and matches; not publishing it again' "$work/out" || true)" 4
+	check_eq "npm-publish then continues and publishes only the launcher" \
+		"$(tr '\n' ' ' <"$ad/published" 2>/dev/null)" "@buildergarage/garage@9.8.7 "
+
+	# One published copy differs from the generated package: the run fails,
+	# and the launcher is never published.
+	md=$work/npm-mismatch
+	mkdir -p "$md"
+	printf '%s\n' "$platform_specs" >"$md/served"
+	refuses "npm-publish fails when an already-published platform package differs" \
+		env NPM_STUB_VIEWS="$md/views" NPM_STUB_SERVED="$md/served" NPM_STUB_PUBLISHED="$md/published" \
+		NPM_STUB_INSTALL="$md/install" NPM_STUB_DEPS_JSON='{}' NPM_STUB_PACK_FROM="$work/npm" \
+		NPM_STUB_MISMATCH=@buildergarage/garage-linux-x64@9.8.7 \
+		GARAGE_NPM_WAIT_ATTEMPTS=1 GARAGE_NPM_WAIT_SECONDS=0 \
+		PATH="$work/npm-names-stub:$PATH" sh "$npmpub" "$work/npm" latest
+	if grep -q 'differs from the package generated here' "$work/out" 2>/dev/null; then
+		pass "npm-publish names the differing package"
+	else
+		cat "$work/out"
+		fail "npm-publish names the differing package"
+	fi
+	if [ -s "$md/published" ]; then
+		cat "$md/published"
+		fail "npm-publish publishes nothing, and no launcher, when a platform package differs"
+	else
+		pass "npm-publish publishes nothing, and no launcher, when a platform package differs"
 	fi
 else
 	echo "skip the npm package-name checks: node is not installed"
