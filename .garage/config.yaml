@@ -35,6 +35,10 @@ project:
       state: suspended
       registry_authorities:
         - bdonaldharris
+    - registry_issue: 224
+      state: active
+      registry_authorities:
+        - bdonaldharris
 tooling:
   skill_targets:
     - harness: claude-code

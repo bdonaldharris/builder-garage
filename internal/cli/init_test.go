@@ -855,6 +855,7 @@ var builderGarageFlags = []string{
 	"--manual", "go@0.1",
 	"--release-branch", "main",
 	"--stack", "192:suspended:bdonaldharris",
+	"--stack", "224:active:bdonaldharris",
 	"--skill-target", "claude-code@2.1.277@2026-11-12",
 	"--skill-target", "codex@0.137.0@2026-11-12",
 	"--skill-target", "copilot-cli@1.0.93-1@2026-11-12",
