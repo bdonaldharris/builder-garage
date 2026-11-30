@@ -42,7 +42,7 @@ func TestEmbeddedManualCatalogMatchesTheManualsReadme(t *testing.T) {
 	if err != nil {
 		t.Fatalf("embedded catalog: %v", err)
 	}
-	for _, name := range []string{"dotnet", "fastapi", "go", "python"} {
+	for _, name := range []string{"dotnet", "fastapi", "go", "javascript", "python"} {
 		if findManual(catalog, name) == nil {
 			t.Fatalf("the embedded catalog %v has no %s manual", manualNames(catalog), name)
 		}
