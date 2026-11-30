@@ -51,7 +51,12 @@ GitHub repository, including closed and merged ones.
 GitHub records are the only authority for workflow state. Status reads them
 through the gh command, in one query, plus at most one follow-up query when a
 pull request's "## Governing issue" section names issues its closing
-references do not supply. It writes nothing to GitHub. It never stores a
+references do not supply, or a stack issue or PR needs its registered
+predecessor PRs. Before a PR exists, issue status reports trusted stack
+enrollment, the registered branch and prerequisite, a planned destination,
+and any currently permitted target under verified routing conditions.
+Independent approval, protection and authorization remain procedural
+requirements, not certifications by status. It writes nothing to GitHub. It never stores a
 token, never polls, waits, or retries, and never assigns, invokes, or advances
 an agent. The next eligible action it shows is information only.
 

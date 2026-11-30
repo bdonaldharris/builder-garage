@@ -457,14 +457,17 @@ func statusReferencesToFetch(it *ghItem, host, repository, integration, release 
 // registered predecessor feature PR. Nothing is read for a subject in no
 // readable stack, or while the stack configuration is not trusted.
 func stackPRReferencesToFetch(it *ghItem, host, repository, integration, release string) []int {
-	if !it.isPullRequest() {
-		return nil
-	}
 	env := resolveStacks(it, repository, integration, release)
 	if !env.Configured || env.Problem != "" {
 		return nil
 	}
 	stack, entry, ok := stackSubject(it, env)
+	if !it.isPullRequest() {
+		stack, entry, ok = stackIssueEntry(it.Number, env)
+		if ok && (stack.Config.State != stackActive || activeMembershipProblem(env, stack, it.Number) != "") {
+			return nil
+		}
+	}
 	if !ok || stack.Registry == nil {
 		return nil
 	}
@@ -479,6 +482,88 @@ func stackPRReferencesToFetch(it *ghItem, host, repository, integration, release
 		}
 	}
 	return numbers
+}
+
+// stackIssueEntry uses the governing issue's identity, never references in
+// its prose. Prefer active enrollment; suspended records are history only.
+func stackIssueEntry(issue int, env stackEnvironment) (*configuredStack, stackRegistryEntry, bool) {
+	for _, state := range []string{stackActive, stackSuspended} {
+		for i := range env.Stacks {
+			stack := &env.Stacks[i]
+			if stack.Config.State != state || stack.Registry == nil {
+				continue
+			}
+			if entry, ok := stackRegistryEntries(stack.Registry)[issue]; ok {
+				return stack, entry, true
+			}
+		}
+	}
+	return nil, stackRegistryEntry{}, false
+}
+
+// issueStackDestination reports routing facts before the subject has a PR.
+// It never invents a PR or certifies implementation approval or protection.
+type issueStackDestination struct {
+	Stack   *configuredStack
+	Entry   *stackRegistryEntry
+	Target  string
+	Problem string
+}
+
+func stackDestinationForIssue(it *ghItem, repository, integration, release string) *issueStackDestination {
+	env := resolveStacks(it, repository, integration, release)
+	if !env.Configured {
+		return nil
+	}
+	result := &issueStackDestination{}
+	if env.Problem != "" {
+		result.Problem = env.Problem
+		return result
+	}
+	stack, entry, found := stackIssueEntry(it.Number, env)
+	if found {
+		result.Stack, result.Entry = stack, &entry
+		if stack.Config.State == stackActive {
+			if problem := activeMembershipProblem(env, stack, it.Number); problem != "" {
+				result.Problem = problem
+				return result
+			}
+		}
+	}
+	// Unknown membership in any active registry grants no destination, even
+	// if another readable registry does not enroll this issue.
+	for _, s := range env.Stacks {
+		if s.Config.State == stackActive && s.Registry == nil {
+			result.Problem = "stack membership is unknown: " + s.Problem
+			return result
+		}
+	}
+	if !found {
+		return nil
+	}
+	if stack.Config.State != stackActive {
+		result.Problem = stack.label() + " is suspended; its registry is history only"
+		return result
+	}
+	if it.State != "OPEN" {
+		result.Problem = "the governing issue is not open"
+		return result
+	}
+	// Validate the existing predecessors, not a fictional subject PR. A
+	// dependent's own missing binding also blocks it before its PR exists.
+	for i := 0; i < entry.Sequence; i++ {
+		if problem := stackPrerequisitePRProblem(stack.Registry, stack.Registry.Entries[i]); problem != "" {
+			result.Problem = problem
+			return result
+		}
+	}
+	chain := newStackChain(it.StatusPRs, stack.Registry, integration)
+	if problem := chain.problemThrough(entry.Sequence - 1); problem != "" {
+		result.Problem = problem
+		return result
+	}
+	result.Target, result.Problem = chain.permittedTarget(entry.Sequence, nil)
+	return result
 }
 
 // stackSubject finds the stack and entry a pull request's stack evaluation
