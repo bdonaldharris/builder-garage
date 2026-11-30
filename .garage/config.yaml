@@ -30,6 +30,11 @@ project:
       - name: go
         version: "0.1"
   release_branch: main
+  stacks:
+    - registry_issue: 192
+      state: suspended
+      registry_authorities:
+        - bdonaldharris
 tooling:
   skill_targets:
     - harness: claude-code

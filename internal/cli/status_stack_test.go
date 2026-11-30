@@ -10,11 +10,11 @@ import (
 )
 
 func stackTestRegistry(repository string) *stackRegistry {
-	entries := make([]stackRegistryEntry, stackEntryCount)
+	entries := make([]stackRegistryEntry, legacyStackEntryCount)
 	for i := range entries {
 		issue := 301 + i
 		prerequisitePR := 700 + i
-		prerequisite := stackPrerequisite{Issue: stackPrerequisiteChangeIssue, PullRequest: &prerequisitePR, Branch: "staging"}
+		prerequisite := stackPrerequisite{Issue: legacyStackPrerequisiteChangeIssue, PullRequest: &prerequisitePR, Branch: "staging"}
 		if i > 0 {
 			prerequisite = stackPrerequisite{
 				Issue: 300 + i, PullRequest: &prerequisitePR, Branch: fmt.Sprintf("gitlab-stack/issue-%d", 300+i),
@@ -26,7 +26,7 @@ func stackTestRegistry(repository string) *stackRegistry {
 		}
 	}
 	return &stackRegistry{
-		GarageStack: 1, ProgramIssue: stackProgramIssue, Repository: repository,
+		GarageStack: 1, ProgramIssue: legacyStackProgramIssue, Repository: repository,
 		PrerequisiteChangePR: 700, Entries: entries,
 	}
 }
@@ -34,7 +34,7 @@ func stackTestRegistry(repository string) *stackRegistry {
 func stackRegistryComment(registry *stackRegistry) ghComment {
 	var body strings.Builder
 	fmt.Fprintf(&body, "%s\n\n```yaml\ngarage_stack: %d\nprogram_issue: %d\nrepository: %q\nprerequisite_change_pr: %d\nentries:\n",
-		stackRegistryMarker, registry.GarageStack, registry.ProgramIssue, registry.Repository, registry.PrerequisiteChangePR)
+		legacyStackRegistryMarker, registry.GarageStack, registry.ProgramIssue, registry.Repository, registry.PrerequisiteChangePR)
 	for _, entry := range registry.Entries {
 		fmt.Fprintf(&body, "  - issue: %d\n    sequence: %d\n    branch: %q\n    direct_prerequisite:\n      issue: %d\n      branch: %q\n",
 			entry.Issue, entry.Sequence, entry.Branch, entry.DirectPrerequisite.Issue, entry.DirectPrerequisite.Branch)
@@ -44,7 +44,68 @@ func stackRegistryComment(registry *stackRegistry) ghComment {
 	}
 	body.WriteString("```\n")
 	return ghComment{URL: "https://github.com/o/r/issues/192#issuecomment/1",
-		Body: body.String(), AuthorAssociation: "OWNER"}
+		Body: body.String(), AuthorAssociation: "OWNER", Author: &ghActor{Login: stackTestAuthority}}
+}
+
+// stackCurrentRegistry builds a current-format registry on issue program
+// with count entries in one chain starting at the integration branch develop.
+func stackCurrentRegistry(repository string, program, count int) *stackRegistry {
+	entries := make([]stackRegistryEntry, count)
+	for i := range entries {
+		prerequisite := stackPrerequisite{Branch: "develop"}
+		if i > 0 {
+			pr := 800 + i
+			prerequisite = stackPrerequisite{Issue: entries[i-1].Issue, PullRequest: &pr, Branch: entries[i-1].Branch}
+		}
+		entries[i] = stackRegistryEntry{Issue: 500 + i, Sequence: i + 1,
+			Branch: fmt.Sprintf("stack/issue-%d", 500+i), DirectPrerequisite: prerequisite}
+	}
+	return &stackRegistry{GarageStack: stackFormatCurrent, ProgramIssue: program, Repository: repository, Entries: entries}
+}
+
+// stackTestAuthority is the registry authority the test stack configures.
+const stackTestAuthority = "stack-owner"
+
+// stackTestConfigs configures the historical #192 stack as active, so that
+// the recorded #192 rules can be exercised as a live stack in tests.
+func stackTestConfigs() []stackConfig {
+	return []stackConfig{{RegistryIssue: legacyStackProgramIssue, State: stackActive,
+		RegistryAuthorities: []string{stackTestAuthority}}}
+}
+
+// stackTestTrust returns the trusted configuration GitHub would return when
+// the default branch names staging and staging configures stacks.
+func stackTestTrust(stacks []stackConfig) stackTrustRead {
+	anchor := "schema_version: 2\nproject:\n  integration_branch: staging\n"
+	var b strings.Builder
+	b.WriteString(anchor)
+	if len(stacks) > 0 {
+		b.WriteString("  stacks:\n")
+		for _, s := range stacks {
+			fmt.Fprintf(&b, "    - registry_issue: %d\n      state: %s\n      registry_authorities:\n", s.RegistryIssue, s.State)
+			for _, login := range s.RegistryAuthorities {
+				fmt.Fprintf(&b, "        - %s\n", login)
+			}
+		}
+	}
+	integration := b.String()
+	return stackTrustRead{Fetched: true, DefaultConfig: &anchor, IntegrationConfig: &integration}
+}
+
+func stackTestRegistries(comments ...ghComment) map[int]stackRegistryRead {
+	return map[int]stackRegistryRead{legacyStackProgramIssue: {Fetched: true, Comments: comments}}
+}
+
+func setStackFetched(it *ghItem, fetched bool) {
+	read := it.StackRegistries[legacyStackProgramIssue]
+	read.Fetched = fetched
+	it.StackRegistries[legacyStackProgramIssue] = read
+}
+
+func setStackComments(it *ghItem, comments ...ghComment) {
+	read := it.StackRegistries[legacyStackProgramIssue]
+	read.Comments = comments
+	it.StackRegistries[legacyStackProgramIssue] = read
 }
 
 func stackDependencyBody(issue int, entry stackRegistryEntry) string {
@@ -106,9 +167,10 @@ func stackTestSubject(pr ghStatusPR, others map[int]ghStatusPR, registry *stackR
 		BaseRepository: stackTestRepositoryOrNil(pr.BaseRepository),
 		HeadRepository: stackTestRepositoryOrNil(pr.HeadRepository),
 		RepositoryHost: "github.com", RepositoryIdentity: "bdonaldharris/builder-garage",
-		StackRegistryFetched:  true,
-		StackRegistryComments: []ghComment{stackRegistryComment(registry)},
-		StatusPRs:             prs,
+		StackConfigs:    stackTestConfigs(),
+		StackTrust:      stackTestTrust(stackTestConfigs()),
+		StackRegistries: stackTestRegistries(stackRegistryComment(registry)),
+		StatusPRs:       prs,
 	}
 }
 
@@ -118,8 +180,9 @@ func stackTestItem(body string, entry stackRegistryEntry) *ghItem {
 		BaseRefOid: strings.Repeat("a", 40), HeadRefName: entry.Branch,
 		BaseRepository: stackTestRepositoryName(), HeadRepository: stackTestRepositoryName(),
 		RepositoryHost: "github.com", RepositoryIdentity: "bdonaldharris/builder-garage",
-		StackRegistryFetched:  true,
-		StackRegistryComments: []ghComment{stackRegistryComment(stackTestRegistry("bdonaldharris/builder-garage"))},
+		StackConfigs:    stackTestConfigs(),
+		StackTrust:      stackTestTrust(stackTestConfigs()),
+		StackRegistries: stackTestRegistries(stackRegistryComment(stackTestRegistry("bdonaldharris/builder-garage"))),
 		StatusPRs: map[int]ghStatusPR{
 			700: stackTestMergedPR(700, "staging", "feature/196",
 				"## Governing issue\n\nRefs #196\n\n## Pull request kind\n\nimplementation\n",
@@ -132,11 +195,17 @@ func stackTestItem(body string, entry stackRegistryEntry) *ghItem {
 
 func TestValidateStackRegistry(t *testing.T) {
 	valid := stackTestRegistry("bdonaldharris/builder-garage")
-	if err := validateStackRegistry(valid, "github.com", "bdonaldharris/builder-garage", "staging", "main"); err != nil {
-		t.Fatalf("valid registry: %v", err)
+	if err := validateStackRegistry(valid, legacyStackRegistryMarker, legacyStackProgramIssue, "bdonaldharris/builder-garage", "staging", "main"); err != nil {
+		t.Fatalf("valid historical registry: %v", err)
 	}
-	if err := validateStackRegistry(valid, "gitlab.example", "bdonaldharris/builder-garage", "staging", "main"); err == nil {
-		t.Fatal("registry was accepted on an unauthorized host")
+	if err := validateStackRegistry(valid, legacyStackRegistryMarker, legacyStackProgramIssue, "Other/Repo", "staging", "main"); err == nil {
+		t.Fatal("registry was accepted for a repository it does not name")
+	}
+	if err := validateStackRegistry(valid, stackRegistryMarker, legacyStackProgramIssue, "bdonaldharris/builder-garage", "staging", "main"); err == nil {
+		t.Fatal("the historical format was accepted under the current marker")
+	}
+	if err := validateStackRegistry(valid, legacyStackRegistryMarker, 240, "bdonaldharris/builder-garage", "staging", "main"); err == nil {
+		t.Fatal("the historical format was accepted outside issue #192")
 	}
 	cases := map[string]func(*stackRegistry){
 		"wrong repository": func(registry *stackRegistry) { registry.Repository = "other/repo" },
@@ -154,91 +223,178 @@ func TestValidateStackRegistry(t *testing.T) {
 		"missing entry": func(registry *stackRegistry) {
 			registry.Entries = registry.Entries[:5]
 		},
+		"unknown format": func(registry *stackRegistry) { registry.GarageStack = 3 },
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
 			registry := stackTestRegistry("bdonaldharris/builder-garage")
 			change(registry)
-			if err := validateStackRegistry(registry, "github.com", "bdonaldharris/builder-garage", "staging", "main"); err == nil {
+			if err := validateStackRegistry(registry, legacyStackRegistryMarker, legacyStackProgramIssue, "bdonaldharris/builder-garage", "staging", "main"); err == nil {
 				t.Fatal("invalid registry was accepted")
 			}
 		})
 	}
 }
 
+func TestValidateCurrentStackRegistry(t *testing.T) {
+	current := stackCurrentRegistry("acme/app", 240, 3)
+	if err := validateStackRegistry(current, stackRegistryMarker, 240, "acme/app", "develop", ""); err != nil {
+		t.Fatalf("valid current registry: %v", err)
+	}
+	if err := validateStackRegistry(stackCurrentRegistry("acme/app", 240, 1), stackRegistryMarker, 240, "acme/app", "develop", ""); err != nil {
+		t.Fatalf("a one-entry chain was refused: %v", err)
+	}
+	cases := map[string]func(*stackRegistry){
+		"no entries":             func(r *stackRegistry) { r.Entries = nil },
+		"program is not issue":   func(r *stackRegistry) { r.ProgramIssue = 241 },
+		"prerequisite-change PR": func(r *stackRegistry) { r.PrerequisiteChangePR = 12 },
+		"first entry not on E1":  func(r *stackRegistry) { r.Entries[0].DirectPrerequisite.Branch = "main" },
+		"first entry names an issue": func(r *stackRegistry) {
+			r.Entries[0].DirectPrerequisite.Issue = 99
+		},
+		"maintenance branch reserved": func(r *stackRegistry) { r.Entries[1].Branch = "maintenance/stack-240/x" },
+		"broken chain": func(r *stackRegistry) {
+			r.Entries[2].DirectPrerequisite.Branch = r.Entries[0].Branch
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			registry := stackCurrentRegistry("acme/app", 240, 3)
+			change(registry)
+			if err := validateStackRegistry(registry, stackRegistryMarker, 240, "acme/app", "develop", ""); err == nil {
+				t.Fatal("invalid current registry was accepted")
+			}
+		})
+	}
+	if err := validateStackRegistry(current, legacyStackRegistryMarker, 240, "acme/app", "develop", ""); err == nil {
+		t.Fatal("a current registry was accepted under the historical marker")
+	}
+}
+
 func TestLatestStackRegistryIsFailClosed(t *testing.T) {
+	authorities := []string{stackTestAuthority}
 	valid := stackRegistryComment(stackTestRegistry("o/r"))
-	if got := latestStackRegistry([]ghComment{valid}); got.Registry == nil || got.URL != valid.URL {
+	if got := latestStackRegistry([]ghComment{valid}, authorities); got.Registry == nil || got.URL != valid.URL || got.Marker != legacyStackRegistryMarker {
 		t.Fatalf("latestStackRegistry = %+v, want valid record", got)
 	}
 	invalid := ghComment{URL: "https://github.com/o/r/issues/192#issuecomment/2",
-		Body: stackRegistryMarker + "\n\nno YAML block\n", AuthorAssociation: "OWNER"}
-	got := latestStackRegistry([]ghComment{valid, invalid})
+		Body: legacyStackRegistryMarker + "\n\nno YAML block\n", AuthorAssociation: "OWNER", Author: &ghActor{Login: stackTestAuthority}}
+	got := latestStackRegistry([]ghComment{valid, invalid}, authorities)
 	if got.Registry != nil || got.URL != invalid.URL || !strings.Contains(got.Problem, "no fenced YAML") {
 		t.Fatalf("latest malformed record did not govern: %+v", got)
 	}
 	untrusted := invalid
 	untrusted.AuthorAssociation = "NONE"
-	if got := latestStackRegistry([]ghComment{untrusted}); got.Registry != nil || !strings.Contains(got.Problem, "no counted") {
+	if got := latestStackRegistry([]ghComment{untrusted}, authorities); got.Registry != nil || !strings.Contains(got.Problem, "registry authority") {
 		t.Fatalf("unassociated record counted: %+v", got)
+	}
+	// D2: association alone never counts; the author must be a configured
+	// registry authority, and an author GitHub did not return counts for no one.
+	stranger := valid
+	stranger.Author = &ghActor{Login: "collaborator"}
+	if got := latestStackRegistry([]ghComment{stranger}, authorities); got.Registry != nil {
+		t.Fatalf("a collaborator who is not a registry authority was counted: %+v", got)
+	}
+	ghost := valid
+	ghost.Author = nil
+	if got := latestStackRegistry([]ghComment{ghost}, authorities); got.Registry != nil {
+		t.Fatalf("a record without an author was counted: %+v", got)
+	}
+	upper := valid
+	upper.Author = &ghActor{Login: "Stack-Owner"}
+	if got := latestStackRegistry([]ghComment{upper}, authorities); got.Registry == nil {
+		t.Fatalf("logins were compared case-sensitively: %+v", got)
+	}
+	if got := latestStackRegistry([]ghComment{stranger, valid}, nil); got.Registry != nil {
+		t.Fatalf("a stack with no authorities counted a record: %+v", got)
 	}
 }
 
-func TestFetchStatusItemReadsRegistryOnlyForAuthorizedRepository(t *testing.T) {
-	registry := stackRegistryComment(stackTestRegistry("bdonaldharris/builder-garage"))
+func TestFetchStatusItemReadsStacksOnlyWhenConfigured(t *testing.T) {
+	registry := stackRegistryComment(stackTestRegistry("acme/app"))
+	defaultText := "schema_version: 2\nproject:\n  integration_branch: develop\n"
+	integrationText := "schema_version: 2\n"
+	file := func(text string) map[string]any {
+		return map[string]any{"file": map[string]any{"object": map[string]any{"text": text}}}
+	}
 	response, err := json.Marshal(map[string]any{
 		"data": map[string]any{"repository": map[string]any{
-			"defaultBranchRef": map[string]any{"name": "main"},
-			"stackRegistry": map[string]any{"__typename": "Issue", "comments": map[string]any{
+			"defaultBranchRef":    map[string]any{"name": "main", "stackConfig": file(defaultText)},
+			"stackIntegrationRef": map[string]any{"target": file(integrationText)},
+			"stackRegistry0": map[string]any{"__typename": "Issue", "comments": map[string]any{
 				"nodes": []any{map[string]any{
 					"url": registry.URL, "body": registry.Body, "authorAssociation": "OWNER",
+					"author": map[string]any{"login": stackTestAuthority},
 				}},
 			}},
+			"stackRegistry1": map[string]any{"__typename": "PullRequest"},
 			"issueOrPullRequest": map[string]any{
 				"__typename": "PullRequest", "number": 900, "state": "OPEN",
-				"baseRefName": "staging", "headRefName": "feature/900",
+				"baseRefName": "develop", "headRefName": "feature/900",
 			},
 		}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	repo := ghRepository{Host: "github.example", Owner: "acme", Name: "app"}
+	plan := newStackReadPlan([]stackConfig{
+		{RegistryIssue: 240, State: stackActive, RegistryAuthorities: []string{stackTestAuthority}},
+		{RegistryIssue: 241, State: stackSuspended, RegistryAuthorities: []string{stackTestAuthority}},
+		{RegistryIssue: 242, State: stackCompleted, RegistryAuthorities: []string{stackTestAuthority}},
+	}, "develop")
 
 	var query string
 	item, err := fetchStatusItem(context.Background(), func(_ context.Context, args ...string) ([]byte, []byte, error) {
 		query = strings.Join(args, " ")
 		return response, nil, nil
-	}, ghRepository{Host: "github.com", Owner: "bdonaldharris", Name: "builder-garage"}, 900)
+	}, repo, 900, plan)
 	if err != nil {
-		t.Fatalf("fetch authorized status item: %v", err)
+		t.Fatalf("fetch configured status item: %v", err)
 	}
-	if !item.StackRegistryFetched || len(item.StackRegistryComments) != 1 ||
-		!strings.Contains(query, "includeStackRegistry=true") ||
-		!strings.Contains(query, "stackRegistry: issueOrPullRequest(number: 192)") {
-		t.Fatalf("authorized registry read = fetched %v, comments %d, query %q",
-			item.StackRegistryFetched, len(item.StackRegistryComments), query)
+	for _, want := range []string{"includeStacks=true", "integrationRef=refs/heads/develop",
+		"r0=240", "i0=true", "r1=241", "i1=true", "i2=false", "i3=false"} {
+		if !strings.Contains(query, want) {
+			t.Errorf("query lacks %q: %s", want, query)
+		}
+	}
+	if strings.Contains(query, "242") {
+		t.Errorf("a completed stack's registry was read: %s", query)
+	}
+	trust := item.StackTrust
+	if !trust.Fetched || trust.DefaultConfig == nil || *trust.DefaultConfig != defaultText ||
+		trust.IntegrationConfig == nil || *trust.IntegrationConfig != integrationText {
+		t.Fatalf("trusted configuration read = %+v", trust)
+	}
+	if read := item.StackRegistries[240]; !read.Fetched || len(read.Comments) != 1 ||
+		read.Comments[0].Author == nil || read.Comments[0].Author.Login != stackTestAuthority {
+		t.Fatalf("registry 240 read = %+v", read)
+	}
+	if read := item.StackRegistries[241]; !read.Fetched || len(read.Comments) != 0 {
+		t.Fatalf("a pull request numbered like a registry was read as one: %+v", read)
 	}
 
 	unreadable, err := fetchStatusItem(context.Background(), func(_ context.Context, args ...string) ([]byte, []byte, error) {
-		return []byte(`{"data":{"repository":{"issueOrPullRequest":{"__typename":"PullRequest","number":900,"state":"OPEN","baseRefName":"staging","headRefName":"feature/900"}}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an issue or pull request with number 192","path":["repository","stackRegistry"]}]}`), nil, nil
-	}, ghRepository{Host: "github.com", Owner: "bdonaldharris", Name: "builder-garage"}, 900)
+		return []byte(`{"data":{"repository":{"defaultBranchRef":{"name":"main"},"issueOrPullRequest":{"__typename":"PullRequest","number":900,"state":"OPEN","baseRefName":"develop","headRefName":"feature/900"}}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an issue or pull request with the number of 240.","path":["repository","stackRegistry0"]},{"type":"FORBIDDEN","message":"no","path":["repository","stackIntegrationRef"]}]}`), nil, nil
+	}, repo, 900, plan)
 	if err != nil {
-		t.Fatalf("registry-only read failure blocked ordinary status: %v", err)
+		t.Fatalf("a stack-only read failure blocked ordinary status: %v", err)
 	}
-	if unreadable.StackRegistryFetched {
-		t.Fatal("registry-only read failure was reported as a successful read")
+	if unreadable.StackRegistries[240].Fetched || !unreadable.StackRegistries[241].Fetched || unreadable.StackTrust.Fetched {
+		t.Fatalf("stack read failures were not retained: %+v %+v", unreadable.StackRegistries, unreadable.StackTrust)
 	}
 
-	var foreignQuery string
-	foreign, err := fetchStatusItem(context.Background(), func(_ context.Context, args ...string) ([]byte, []byte, error) {
-		foreignQuery = strings.Join(args, " ")
+	var plainQuery string
+	plain, err := fetchStatusItem(context.Background(), func(_ context.Context, args ...string) ([]byte, []byte, error) {
+		plainQuery = strings.Join(args, " ")
 		return []byte(`{"data":{"repository":{"issueOrPullRequest":{"__typename":"PullRequest","number":900,"state":"OPEN","baseRefName":"staging","headRefName":"feature/900"}}}}`), nil, nil
-	}, ghRepository{Host: "github.com", Owner: "other", Name: "repo"}, 900)
+	}, repo, 900, newStackReadPlan(nil, "staging"))
 	if err != nil {
-		t.Fatalf("fetch unrelated status item: %v", err)
+		t.Fatalf("fetch unconfigured status item: %v", err)
 	}
-	if foreign.StackRegistryFetched || strings.Contains(foreignQuery, "includeStackRegistry=true") {
-		t.Fatalf("unrelated repository queried the #192 registry: %+v, query %q", foreign, foreignQuery)
+	if plain.StackTrust.Fetched || plain.StackRegistries != nil || !strings.Contains(plainQuery, "includeStacks=false") ||
+		strings.Contains(plainQuery, "i0=true") {
+		t.Fatalf("a project without stacks read stack state: %+v, query %q", plain, plainQuery)
 	}
 }
 
@@ -310,9 +466,9 @@ func TestValidateStackDependency(t *testing.T) {
 				stackFeaturePRBody(stackTestRegistry("bdonaldharris/builder-garage").Entries[0], "staging"))
 		},
 		"wrong repository": func(item *ghItem) {
-			item.StackRegistryComments = []ghComment{stackRegistryComment(stackTestRegistry("other/repo"))}
+			setStackComments(item, []ghComment{stackRegistryComment(stackTestRegistry("other/repo"))}...)
 		},
-		"missing registry": func(item *ghItem) { item.StackRegistryFetched = false },
+		"missing registry": func(item *ghItem) { setStackFetched(item, false) },
 		"not declared implementation": func(item *ghItem) {
 			item.Body = strings.Replace(item.Body, "implementation", "hotfix", 1)
 		},
@@ -329,15 +485,15 @@ func TestValidateStackDependency(t *testing.T) {
 	}
 
 	unreadable := stackTestItem(stackFeatureWithoutDeclarationBody(entry.Issue), entry)
-	unreadable.StackRegistryFetched = false
+	setStackFetched(unreadable, false)
 	got = validateStackDeclaration(unreadable, "github.com", "bdonaldharris/builder-garage", "staging", "main", nil)
 	if got.Present || !got.Unknown || got.Problem == "" {
 		t.Fatalf("undeclared E1 PR with unreadable registry was not reported as unknown: %+v", got)
 	}
 	malformed := stackTestItem(stackFeatureWithoutDeclarationBody(entry.Issue), entry)
-	malformed.StackRegistryComments = []ghComment{{
-		Body: stackRegistryMarker + "\n\nmalformed registry\n", AuthorAssociation: "OWNER",
-	}}
+	setStackComments(malformed, []ghComment{{
+		Body: legacyStackRegistryMarker + "\n\nmalformed registry\n", AuthorAssociation: "OWNER", Author: &ghActor{Login: stackTestAuthority},
+	}}...)
 	got = validateStackDeclaration(malformed, "github.com", "bdonaldharris/builder-garage", "staging", "main", nil)
 	if got.Present || !got.Unknown || got.Problem == "" {
 		t.Fatalf("undeclared E1 PR with malformed registry was not reported as unknown: %+v", got)
@@ -347,10 +503,15 @@ func TestValidateStackDependency(t *testing.T) {
 	unrelatedRepo.RepositoryHost = "github.com"
 	unrelatedRepo.RepositoryIdentity = "other/repo"
 	unrelatedRepo.HeadRefName = entry.Branch
-	unrelatedRepo.StackRegistryComments = []ghComment{stackRegistryComment(stackTestRegistry("other/repo"))}
+	setStackComments(unrelatedRepo, []ghComment{stackRegistryComment(stackTestRegistry("other/repo"))}...)
 	got = validateStackDeclaration(unrelatedRepo, "github.com", "other/repo", "staging", "main", nil)
-	if got.Present || got.Problem != "" {
-		t.Fatalf("another repository's registry changed ordinary PR eligibility: %+v", got)
+	if !got.Present || got.Valid || !strings.Contains(got.Problem, "required stack declaration") {
+		t.Fatalf("a consumer repository's own active stack did not enroll its issue: %+v", got)
+	}
+	unrelatedRepo.StackConfigs = nil
+	got = validateStackDeclaration(unrelatedRepo, "github.com", "other/repo", "staging", "main", nil)
+	if got.Present || got.Unknown || got.Problem != "" {
+		t.Fatalf("a project without stacks had ordinary PR eligibility changed: %+v", got)
 	}
 }
 
@@ -362,7 +523,7 @@ func TestStackMembershipBoundaries(t *testing.T) {
 		registry.Entries[1].Branch = "feature/custom-stack-302"
 		registry.Entries[2].DirectPrerequisite.Branch = registry.Entries[1].Branch
 		item := stackTestItem(stackFeatureWithoutDeclarationBody(entry.Issue), entry)
-		item.StackRegistryComments = []ghComment{stackRegistryComment(registry)}
+		setStackComments(item, []ghComment{stackRegistryComment(registry)}...)
 		item.HeadRefName = registry.Entries[1].Branch
 		item.BaseRefName = "staging"
 		got := validateStackDeclaration(item, "github.com", "bdonaldharris/builder-garage", "staging", "main", nil)
@@ -377,7 +538,7 @@ func TestStackMembershipBoundaries(t *testing.T) {
 		registry.Entries[2].DirectPrerequisite.Branch = registry.Entries[1].Branch
 		entry := registry.Entries[1]
 		item := stackTestItem(stackDependencyBody(entry.Issue, entry), entry)
-		item.StackRegistryComments = []ghComment{stackRegistryComment(registry)}
+		setStackComments(item, []ghComment{stackRegistryComment(registry)}...)
 		item.HeadRefName = entry.Branch
 		item.BaseRefName = entry.DirectPrerequisite.Branch
 		item.StatusPRs[701] = stackTestOpenPR(701, "staging", registry.Entries[0].Branch,
@@ -405,13 +566,13 @@ func TestStackMembershipBoundaries(t *testing.T) {
 				item.HeadRefName = "feature/custom-stack-302"
 				switch state {
 				case "missing":
-					item.StackRegistryComments = nil
+					setStackComments(item)
 				case "unreadable":
-					item.StackRegistryFetched = false
+					setStackFetched(item, false)
 				case "malformed":
-					item.StackRegistryComments = []ghComment{{
-						Body: stackRegistryMarker + "\n\nmalformed registry\n", AuthorAssociation: "OWNER",
-					}}
+					setStackComments(item, []ghComment{{
+						Body: legacyStackRegistryMarker + "\n\nmalformed registry\n", AuthorAssociation: "OWNER", Author: &ghActor{Login: stackTestAuthority},
+					}}...)
 				}
 				report := buildStatusReport(statusInputs{
 					Item: item, Config: stagingConfig(), ReadAt: time.Now(), Reads: 1,
@@ -429,7 +590,7 @@ func TestStackMembershipBoundaries(t *testing.T) {
 
 	t.Run("explicit declaration with unknown registry is not authorized", func(t *testing.T) {
 		item := stackTestItem(stackDependencyBody(entry.Issue, entry), entry)
-		item.StackRegistryFetched = false
+		setStackFetched(item, false)
 		got := validateStackDeclaration(item, "github.com", "bdonaldharris/builder-garage", "staging", "main", nil)
 		if !got.Present || got.Valid || got.Problem == "" {
 			t.Fatalf("explicit declaration without registry evidence = %+v, want ineligible", got)
@@ -438,7 +599,7 @@ func TestStackMembershipBoundaries(t *testing.T) {
 
 	t.Run("unknown registry grants no non-E1 destination", func(t *testing.T) {
 		item := stackTestItem(stackFeatureWithoutDeclarationBody(entry.Issue), entry)
-		item.StackRegistryFetched = false
+		setStackFetched(item, false)
 		item.BaseRefName = entry.Branch
 		report := buildStatusReport(statusInputs{
 			Item: item, Config: stagingConfig(), ReadAt: time.Now(), Reads: 1,
@@ -457,7 +618,7 @@ func TestStackPredecessorChainValidatesRelevantMergeEvidence(t *testing.T) {
 	entry := registry.Entries[2]
 	newItem := func() *ghItem {
 		item := stackTestItem(stackDependencyBody(entry.Issue, entry), entry)
-		item.StackRegistryComments = []ghComment{stackRegistryComment(registry)}
+		setStackComments(item, []ghComment{stackRegistryComment(registry)}...)
 		item.StatusPRs[701] = stackTestOpenPR(701, "staging", registry.Entries[0].Branch,
 			stackFeaturePRBody(registry.Entries[0], "staging"))
 		item.StatusPRs[702] = stackTestOpenPR(702, registry.Entries[0].Branch, registry.Entries[1].Branch,
@@ -768,15 +929,16 @@ func TestOrdinaryForkPullRequestsAreUnchangedByStackIdentity(t *testing.T) {
 	}
 	t.Run("unknown registry", func(t *testing.T) {
 		item := newItem(&ghRepositoryName{NameWithOwner: "someone/builder-garage"})
-		item.StackRegistryFetched = false
+		setStackFetched(item, false)
 		sameRepository := newItem(stackTestRepositoryName())
-		sameRepository.StackRegistryFetched = false
+		setStackFetched(sameRepository, false)
 		if got, want := renderItem(t, item, stagingConfig(), 2), renderItem(t, sameRepository, stagingConfig(), 2); got != want {
 			t.Errorf("unknown-membership report differs for a fork head:\n%s", got)
 		}
 	})
 	t.Run("unrelated repository", func(t *testing.T) {
 		item := newItem(&ghRepositoryName{NameWithOwner: "someone/other"})
+		item.StackConfigs = nil
 		got := validateStackDeclaration(item, "github.com", "other/repo", "staging", "main", nil)
 		if got.Present || got.Unknown || got.Problem != "" {
 			t.Fatalf("fork PR in an unrelated repository was drawn into stack validation: %+v", got)
@@ -960,7 +1122,7 @@ func TestStackDeclarationReadsOnlyRequiredReferences(t *testing.T) {
 			t.Errorf("status references %v do not include #%d", got, want)
 		}
 	}
-	for _, excluded := range []int{stackProgramIssue, stackPrerequisiteChangeIssue} {
+	for _, excluded := range []int{legacyStackProgramIssue, legacyStackPrerequisiteChangeIssue} {
 		if containsInt(got, excluded) {
 			t.Errorf("status references %v unexpectedly include issue #%d", got, excluded)
 		}
@@ -973,9 +1135,9 @@ func TestStackDeclarationReadsOnlyRequiredReferences(t *testing.T) {
 			t.Errorf("full predecessor chain %v does not include PR #%d", got, want)
 		}
 	}
-	ordinary := &ghItem{Typename: "PullRequest", Body: stackFeatureWithoutDeclarationBody(entry.Issue)}
-	ordinary.StackRegistryFetched = true
-	ordinary.StackRegistryComments = []ghComment{stackRegistryComment(stackTestRegistry("bdonaldharris/builder-garage"))}
+	ordinary := &ghItem{Typename: "PullRequest", Body: stackFeatureWithoutDeclarationBody(entry.Issue),
+		StackConfigs: stackTestConfigs(), StackTrust: stackTestTrust(stackTestConfigs()),
+		StackRegistries: stackTestRegistries(stackRegistryComment(stackTestRegistry("bdonaldharris/builder-garage")))}
 	got = statusReferencesToFetch(ordinary, "github.com", "bdonaldharris/builder-garage", "staging", "main")
 	for _, want := range []int{entry.Issue, 700, 701} {
 		if !containsInt(got, want) {
@@ -983,7 +1145,7 @@ func TestStackDeclarationReadsOnlyRequiredReferences(t *testing.T) {
 		}
 	}
 	otherRepository := statusReferencesToFetch(ordinary, "github.com", "other/repo", "staging", "main")
-	for _, excluded := range []int{stackProgramIssue, stackPrerequisiteChangeIssue, 700, 701} {
+	for _, excluded := range []int{legacyStackProgramIssue, legacyStackPrerequisiteChangeIssue, 700, 701} {
 		if containsInt(otherRepository, excluded) {
 			t.Errorf("unrelated repository stack references %v unexpectedly include #%d", otherRepository, excluded)
 		}
@@ -995,7 +1157,7 @@ func TestStackDeclarationReadsOnlyRequiredReferences(t *testing.T) {
 // and silently drops every governing-issue record.
 func TestStatusQueriesHaveBalancedSelections(t *testing.T) {
 	queries := map[string]string{"primary": statusQuery}
-	for _, count := range []int{1, 3, maxGoverningIssues + stackEntryCount} {
+	for _, count := range []int{1, 3, maxGoverningIssues + legacyStackEntryCount} {
 		queries[fmt.Sprintf("follow-up for %d references", count)] = governingIssuesQuery(count)
 	}
 	for name, query := range queries {
@@ -1068,7 +1230,7 @@ func TestFetchStatusReferencesReadsRegistryAndPredecessorPR(t *testing.T) {
 	}
 	if !called || len(issues) != 2 || len(prs) != 2 || prs[701].HeadRefName != "gitlab-stack/issue-301" ||
 		len(notes) != 1 || notes[0] != "#900 is a pull request, not an issue" ||
-		!strings.Contains(issues[1].Comments.Nodes[0].Body, stackRegistryMarker) {
+		!strings.Contains(issues[1].Comments.Nodes[0].Body, legacyStackRegistryMarker) {
 		t.Fatalf("references = issues %d, prs %+v, notes %v", len(issues), prs, notes)
 	}
 	if prs[701].MergedAt == nil || !prs[701].Merged || prs[701].BaseRefName != "staging" ||
@@ -1171,7 +1333,7 @@ func TestStackRegistryIncrementalBootstrap(t *testing.T) {
 	}
 	for i := range registry.Entries {
 		entry := registry.Entries[i]
-		if err := validateStackRegistry(registry, "github.com", stackTestRepository, "staging", "main"); err != nil {
+		if err := validateStackRegistry(registry, legacyStackRegistryMarker, legacyStackProgramIssue, stackTestRepository, "staging", "main"); err != nil {
 			t.Fatalf("partial plan at sequence %d: %v", i+1, err)
 		}
 		if i > 0 {
@@ -1252,11 +1414,11 @@ func TestStackRegistryOptionalPRContract(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			registry := stackTestRegistry(stackTestRepository)
 			registry.Entries[test.index].DirectPrerequisite.PullRequest = test.value
-			record := latestStackRegistry([]ghComment{stackRegistryComment(registry)})
+			record := latestStackRegistry([]ghComment{stackRegistryComment(registry)}, []string{stackTestAuthority})
 			if record.Registry == nil {
 				t.Fatalf("parse: %s", record.Problem)
 			}
-			if err := validateStackRegistry(record.Registry, "github.com", stackTestRepository, "staging", "main"); err == nil {
+			if err := validateStackRegistry(record.Registry, record.Marker, legacyStackProgramIssue, stackTestRepository, "staging", "main"); err == nil {
 				t.Fatal("invalid prerequisite accepted")
 			}
 		})
@@ -1267,11 +1429,11 @@ func TestStackRegistryOptionalPRContract(t *testing.T) {
 	for _, suffix := range []string{"", "      pull_request: null\n"} {
 		candidate := comment
 		candidate.Body = strings.Replace(candidate.Body, "      branch: \"gitlab-stack/issue-302\"\n", "      branch: \"gitlab-stack/issue-302\"\n"+suffix, 1)
-		record := latestStackRegistry([]ghComment{candidate})
+		record := latestStackRegistry([]ghComment{candidate}, []string{stackTestAuthority})
 		if record.Registry == nil {
 			t.Fatalf("optional reference parse: %s", record.Problem)
 		}
-		if err := validateStackRegistry(record.Registry, "github.com", stackTestRepository, "staging", "main"); err != nil {
+		if err := validateStackRegistry(record.Registry, record.Marker, legacyStackProgramIssue, stackTestRepository, "staging", "main"); err != nil {
 			t.Fatalf("optional reference: %v", err)
 		}
 		if record.Registry.Entries[2].DirectPrerequisite.PullRequest != nil {

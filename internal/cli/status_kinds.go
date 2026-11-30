@@ -178,7 +178,7 @@ type prKind struct {
 	kind        string // one of pullRequestKinds, or "" when none applies
 	declared    bool   // the body declares it
 	valid       bool   // the base and head are ones the kind permits
-	stack       bool   // a registry-validated #192 stack or maintenance implementation
+	stack       bool   // a registry-validated stack or maintenance implementation (E12)
 	maintenance bool
 	problem     string // why a declared kind is not accepted
 }

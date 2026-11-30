@@ -504,6 +504,15 @@ func writeConfigSummary(w io.Writer, cfg projectConfig) error {
 	} else {
 		row("E11", "release branch", "none (default); no hotfix path")
 	}
+	if pc.Stacks != nil && len(*pc.Stacks) > 0 {
+		var stacks []string
+		for _, s := range *pc.Stacks {
+			stacks = append(stacks, fmt.Sprintf("#%d %s", s.RegistryIssue, s.State))
+		}
+		row("E12", "stacked pull requests", strings.Join(stacks, ", "))
+	} else {
+		row("E12", "stacked pull requests", "none (default); disabled")
+	}
 
 	b.WriteString("\nTooling:\n")
 	if cfg.Tooling == nil || cfg.Tooling.SkillTargets == nil || len(*cfg.Tooling.SkillTargets) == 0 {

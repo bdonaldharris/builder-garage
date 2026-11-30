@@ -98,6 +98,7 @@ func desiredFrom(t *testing.T, args ...string) projectConfig {
 	readAll := func(name string) []string { v, _ := cmd.Flags().GetStringArray(name); return v }
 	f.IntegrationBranch = read("integration-branch")
 	f.ReleaseBranch = read("release-branch")
+	f.Stacks = readAll("stack")
 	f.PRReviewTriggers = readAll("pr-review-trigger")
 	f.AutomatedReviewer = read("automated-reviewer")
 	f.AutomatedReviewerRequest = read("automated-reviewer-request")
@@ -853,6 +854,7 @@ var builderGarageFlags = []string{
 	"--product-intent-acceptor", "Workflow Owner",
 	"--manual", "go@0.1",
 	"--release-branch", "main",
+	"--stack", "192:suspended:bdonaldharris",
 	"--skill-target", "claude-code@2.1.277@2026-11-12",
 	"--skill-target", "codex@0.137.0@2026-11-12",
 	"--skill-target", "copilot-cli@1.0.93-1@2026-11-12",

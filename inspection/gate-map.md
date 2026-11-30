@@ -9,7 +9,7 @@ This page traces, in lifecycle order, every gate a change passes between its iss
 Each entry names its source by kind, one or more of:
 
 - **Floor rule** (F1–F14): fixed or extend-only, whatever a project configures. See the [responsibility floor](../docs/responsibility-floor.md#rules).
-- **Extension point** (E1–E11): a value a project may configure, within the constraint the registry states. See the [extension-point registry](../docs/extension-points.md).
+- **Extension point** (E1–E12): a value a project may configure, within the constraint the registry states. See the [extension-point registry](../docs/extension-points.md).
 - **Skill or governance rule**: set by a canonical skill or by governance, and not adaptable through configuration, because "Anything the registry does not declare is not adaptable" ([Precedence](../docs/responsibility-floor.md#precedence)).
 
 Every record named below is durable on the governing GitHub issue or pull request, written and then verified. A conversation, a local file, or local history is never the record ([F8](../docs/responsibility-floor.md#rules)).

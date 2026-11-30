@@ -31,6 +31,7 @@ Each key carries one extension point. The registry defines its allowed values, d
 | `user_facing_inspection` | [E9](extension-points.md#e9-user-facing-inspection-trigger) | `{additional_conditions}`: a list of project conditions added to the canonical trigger | The canonical trigger alone |
 | `guidance` | [E10](extension-points.md#e10-manuals) | `{manuals}`: a list of `{name, version}`. A `conditional` list is refused: conditional stack or provider guidance is not configurable ([#56 decision](https://github.com/bdonaldharris/builder-garage/issues/56#issuecomment-6859392233)) | No manual; conditional guidance applies only under its own condition |
 | `release_branch` | [E11](extension-points.md#e11-release-branch) | A branch name, different from the integration branch | No release branch, so no hotfix path |
+| `stacks` | [E12](extension-points.md#e12-stacked-pull-requests) | A list of `{registry_issue, state, registry_authorities}`; `state` is `active`, `suspended`, or `completed`, and `registry_authorities` lists GitHub logins | Stacking is disabled |
 
 An omitted key means the canonical default applies. A key that is present is the project's explicit choice, even when it equals the default.
 
@@ -40,7 +41,7 @@ An omitted key means the canonical default applies. A key that is present is the
 
 - **Required values.** Without an interactive terminal, every required value must be given as a flag. If one is missing, `init` fails and writes nothing.
 - **Guided setup.** When both input and output are a terminal, `init` guides the person running it ([#54 decision](https://github.com/bdonaldharris/builder-garage/issues/54#issuecomment-6857444538)):
-  - **A new configuration.** `init` walks through every choice that no flag supplies: the integration branch, the human responsibilities, the policies, manuals, the release branch for hotfixes, and skill targets. Conditional stack or provider guidance is not configurable, so it is not offered. It uses plain language and numbered menus, shows each default, and does not show extension-point identifiers or flag syntax. A choice left at its default is not written, so the default applies.
+  - **A new configuration.** `init` walks through every choice that no flag supplies: the integration branch, the human responsibilities, the policies, manuals, the release branch for hotfixes, and skill targets. Conditional stack or provider guidance is not configurable, so it is not offered. Stacked pull requests (E12) are not offered either: they stay disabled unless `--stack` or `garage config add stack` configures one. It uses plain language and numbered menus, shows each default, and does not show extension-point identifiers or flag syntax. A choice left at its default is not written, so the default applies.
   - **Responsibilities.** Each human responsibility is explained where it is chosen. An authority already named can be reused without retyping it. Placeholder answers, such as `ROLE`, `TBD`, or `<role>`, are rejected.
   - **Repository branch.** When the repository's `origin/HEAD` names a default branch, it is offered as the integration branch.
   - **Skill targets.** These are offered as a pick list. Each chosen target is written with the version and date its paths were confirmed with.
