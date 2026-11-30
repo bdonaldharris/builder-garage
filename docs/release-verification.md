@@ -4,7 +4,7 @@ Each `garage` release on the [Releases page](https://github.com/bdonaldharris/bu
 
 - **Six archives:** `garage_<version>_<os>_<arch>.tar.gz` for macOS and Linux, and `.zip` for Windows, on amd64 and arm64;
 - **From `v0.2.0`, four Linux packages:** `garage_<version>_linux_amd64.deb`, `garage_<version>_linux_arm64.deb`, `garage-<version>-1.x86_64.rpm`, and `garage-<version>-1.aarch64.rpm`;
-- **From `v0.5.0`, two macOS installer packages:** `garage_<version>_darwin_amd64.pkg` and `garage_<version>_darwin_arm64.pkg`;
+- **From `v0.5.1`, two macOS installer packages:** `garage_<version>_darwin_amd64.pkg` and `garage_<version>_darwin_arm64.pkg`;
 - **`garage_<version>_checksums.txt`:** the SHA-256 checksum manifest of the archives and packages;
 - **`garage_<version>_checksums.txt.sigstore.json`:** the manifest's [Sigstore](https://www.sigstore.dev/) bundle.
 
@@ -208,7 +208,7 @@ Use one installation method at a time, so that only one `garage` is on your `PAT
 
 ## macOS installer packages
 
-From `v0.5.0`, download the `.pkg` matching `uname -m` (`arm64` on Apple Silicon; `amd64` on Intel), the checksum manifest, and its Sigstore bundle. Verify the manifest and package checksum exactly as in [macOS and Linux](#macos-and-linux), then optionally verify its attestation with `gh attestation verify`.
+From `v0.5.1`, download the `.pkg` matching `uname -m` (`arm64` on Apple Silicon; `amd64` on Intel), the checksum manifest, and its Sigstore bundle. Verify the manifest and package checksum exactly as in [macOS and Linux](#macos-and-linux), then optionally verify its attestation with `gh attestation verify`.
 
 Each flat installer is signed with a Developer ID Installer certificate for Team ID `38397A2FG6`, notarized, and stapled. Install it with Finder or:
 

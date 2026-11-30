@@ -60,7 +60,7 @@ The following remain deliberately undecided:
   - **Checking for a newer release:** `garage update check` reports the latest release, read from GitHub only when it is run, and lists the documented update paths. It replaces no binary ([#125](https://github.com/bdonaldharris/builder-garage/issues/125)).
   - **Release archives, signed checksums, attestations, Linux packages, and the Linux Homebrew cask** are decided in [ADR 0003](adr/0003-release-distribution.md).
 
-  The Windows installer, replacing the binary from `garage` itself or updating it in the background, and the platform-native channels that wait for platform signing are later work of [#120](https://github.com/bdonaldharris/builder-garage/issues/120);
+  Replacing the binary from `garage` itself or updating it in the background is later work of [#120](https://github.com/bdonaldharris/builder-garage/issues/120). The Windows PowerShell installer, the Windows `.msi`, Scoop, and winget were dropped by #120's [distribution-scope decision](https://github.com/bdonaldharris/builder-garage/issues/120#issuecomment-7029689031);
 - package and module layout for future conceptual-component implementations;
 - adapter and extension interfaces;
 - the execution model for independent or distributed execution.
