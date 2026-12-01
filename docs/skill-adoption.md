@@ -45,11 +45,10 @@ garage init \
   --stack 224:active:bdonaldharris \
   --skill-target claude-code@2.1.277@2026-11-12 \
   --skill-target codex@0.137.0@2026-11-12 \
-  --skill-target copilot-cli@1.0.93-1@2026-11-12 \
-  --skill-target cursor@2026.11.19-f005e9d@2026-11-20
+  --skill-target copilot-cli@1.0.93-1@2026-11-12
 ```
 
-The cutover to `staging` ([#140](https://github.com/bdonaldharris/builder-garage/issues/140)) changed `--integration-branch` from `main` to `staging`, and added `--release-branch main`. The file was updated in place with `garage config set`, and the command above still generates it exactly.
+The cutover to `staging` ([#140](https://github.com/bdonaldharris/builder-garage/issues/140)) changed `--integration-branch` from `main` to `staging`, and added `--release-branch main`. The file was updated in place with `garage config set`, and the command above still generates it exactly. The Cursor skill target was later removed through the `garage web` Configuration view ([#257 decision](https://github.com/bdonaldharris/builder-garage/issues/257#issuecomment-7324050364)), and its `--skill-target` was removed from the command to match.
 
 The canonical skills read these values from the configuration, at the extension points they cite ([How the skills read the configuration](configuration.md#how-the-skills-read-the-configuration)). An agent needs a `garage` binary built from this repository on its `PATH` to resolve them; [`install.sh`](../README.md#install-from-source) builds and installs one. The table explains what each configured choice means for Builder Garage.
 
