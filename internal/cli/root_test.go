@@ -73,7 +73,7 @@ func TestHelpSummaryNamesCapabilities(t *testing.T) {
 		"records and reads private developer-local workflow events",
 		"installs and verifies the canonical skills and the manuals a project adopts at a project's harness targets",
 		"shows the read-only workflow status of an issue or pull request from GitHub",
-		"read-only local view",
+		"serve a local view of this Garage project when explicitly started, whose only write is a confirmed change to the project's configuration",
 		"reports its own version",
 		"only when asked, checks GitHub for a newer release",
 	} {
