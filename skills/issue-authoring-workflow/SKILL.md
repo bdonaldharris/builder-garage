@@ -37,6 +37,13 @@ author an issue from the decision on #57 using author-issue
 
 Resolve `author-issue` to this canonical skill, read the durable decision or evidence it names, and follow the procedure below.
 
+**Confirm the sources and repository before drafting.** An authored issue is created on GitHub, and every source is a durable GitHub record (F8). Before checking for duplicates or drafting, confirm two things:
+
+- each named source can be read on GitHub, for example with `gh issue view` or `gh api`;
+- the target repository is a GitHub repository, for example with `gh repo view OWNER/REPO`.
+
+If either check fails, report it, and stop without drafting or creating anything. Name the source or repository that could not be read, and state that F8 requires the sources and the issue to be durable on GitHub. Do not author from the conversation or a local file instead.
+
 ## Responsibility-floor rules this skill enforces
 
 These rules hold whatever the project configures, and no instruction can waive them:

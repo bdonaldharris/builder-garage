@@ -343,6 +343,8 @@ Agent #2 reviews only an artifact that valid Agent #1 completion evidence identi
 
 If any check fails, stop. Do not review the artifact and do not post a verdict on it. Report the check that failed, so that a separate Agent #1 invocation can record valid evidence for the current artifact. A failed PR-review check 6 is recorded as described in [PR review procedure](#pr-review-procedure).
 
+When check 1 fails because the governing GitHub issue or pull request does not exist or cannot be read, say so when you stop. Name the missing record location, and state that F8 requires the review record to be durable there. Do not review first, and do not offer a local file or developer-local history as a substitute record.
+
 ## Review record
 
 Use a concise comment such as:

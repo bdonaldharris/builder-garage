@@ -150,6 +150,8 @@ Before inspecting code, identify:
 
 If the request is ambiguous enough that multiple materially different discoveries would result, stop and request clarification rather than selecting a scope silently.
 
+**Confirm the record location before investigating.** Discovery completes only when its report is durable on the originating GitHub discovery issue (F8). Before inspecting code, read that issue, for example with `gh issue view <number>`. If no originating GitHub issue exists, or it cannot be read, stop with a `MATERIAL BLOCKER` before investigating. Name the missing record location, and state that F8 requires the report to be durable there. Do not investigate first, and do not offer a local file or developer-local history as a substitute record.
+
 ---
 
 ## Phase 2 — Map the relevant system surface
