@@ -18,7 +18,7 @@ Agent #1 and Agent #2 are workflow positions, filled today by the implementer an
 
 ## Order and conditions
 
-Gates 1 to 6 run in sequence. Two apply only under a condition: readiness (gate 1), and the supplemental PR review (gate 6). Correction (gate 4) repeats while a review requires changes.
+Gates 1 to 6 run in sequence. Two apply only under a condition: readiness (gate 1), and the supplemental PR review (gate 6). Correction (gate 4) repeats while a review requires changes. After three completed correction cycles with blocking findings remaining, it pauses for a loop investigation before a fourth correction.
 
 Gates 7 to 11 are conditions of the merge decision. They hold together on the current pull request, not one after another ([integration-pr-review: Phase 5](../skills/integration-pr-review/SKILL.md#phase-5--merge-decision)). Gate 11's inspection applies only when its trigger holds.
 
@@ -59,10 +59,10 @@ Gates 7 to 11 are conditions of the merge decision. They hold together on the cu
 | | |
 | --- | --- |
 | **Question** | Does the complete corrected artifact answer the three questions `Yes -> No -> Yes`? |
-| **Who acts** | Agent #1 corrects, in a new invocation. Agent #2 re-reviews the complete corrected artifact, in its own. |
-| **Record** | `[AGENT #1 — CORRECTION]`, then a new `[AGENT #2 — INDEPENDENT REVIEW]`. Each correction record goes where the disposition it addresses was posted: the originating issue, or the pull request after a PR review. |
-| **Source kind** | Floor rule [F6](../docs/responsibility-floor.md#rules): a correction does not restore approval; only the re-review does. |
-| **Defined in** | [application-implementation-workflow: Phase 3](../skills/application-implementation-workflow/SKILL.md#phase-3--correction-loop), [independent-implementation-review: Correction re-review](../skills/independent-implementation-review/SKILL.md#correction-re-review), [CONTRIBUTING: Correct and re-review](../CONTRIBUTING.md#5-correct-and-re-review) |
+| **Who acts** | Agent #1 corrects, in a new invocation. Agent #2 re-reviews the complete corrected artifact, in its own. When three correction cycles have completed and blocking findings remain, correction pauses, and Agent #2 leads a bounded, diagnostic loop investigation before a fourth correction. Correction resumes only on the investigation's recorded basis, and some resumptions require a recorded Workflow Owner decision. The threshold is not a maximum, and it never approves, waives review, or relaxes acceptance criteria. |
+| **Record** | `[AGENT #1 — CORRECTION]`, then a new `[AGENT #2 — INDEPENDENT REVIEW]`. Each correction record goes where the disposition it addresses was posted: the originating issue, or the pull request after a PR review. Both records state the correction cycle and the implementation sequence, counted across the issue and its pull requests, and the review record states whether the churn trigger was applied. A loop investigation is a prose comment on the governing issue, with no evidence block. |
+| **Source kind** | Floor rule [F6](../docs/responsibility-floor.md#rules): a correction does not restore approval; only the re-review does. The investigation threshold is a skill rule, fixed at three cycles and not configurable. |
+| **Defined in** | [application-implementation-workflow: Phase 3](../skills/application-implementation-workflow/SKILL.md#phase-3--correction-loop), [Correction-loop investigation](../skills/application-implementation-workflow/SKILL.md#correction-loop-investigation), [independent-implementation-review: Correction re-review](../skills/independent-implementation-review/SKILL.md#correction-re-review), [CONTRIBUTING: Correct and re-review](../CONTRIBUTING.md#5-correct-and-re-review) |
 
 ### 5. Commit and pull request
 

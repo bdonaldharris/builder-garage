@@ -314,6 +314,65 @@ func TestStackSkillsShareOneStackSection(t *testing.T) {
 	}
 }
 
+// loopSkills govern the review–correction loop (#236, #205 D1–D10). Each
+// carries the same correction-loop investigation section, so the cycle
+// count, the fixed trigger, and the resumption rules have one wording.
+var loopSkills = []string{
+	"application-implementation-workflow",
+	"independent-implementation-review",
+	"integration-pr-review",
+}
+
+const loopSectionStart = "# Correction-loop investigation\n"
+
+func TestLoopSkillsShareOneInvestigationSection(t *testing.T) {
+	set, err := loadSkillSet(skills.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var section string
+	seen := 0
+	for _, s := range set {
+		text := string(findSkillFile(s.Files, skillEntryFile).Data)
+		start := strings.Index(text, loopSectionStart)
+		if !slices.Contains(loopSkills, s.Name) {
+			if start >= 0 {
+				t.Errorf("%s does not govern the correction loop, but carries its investigation section", s.Name)
+			}
+			continue
+		}
+		seen++
+		if start < 0 {
+			t.Errorf("%s: no %q section", s.Name, strings.TrimSpace(loopSectionStart))
+			continue
+		}
+		end := strings.Index(text[start:], hotfixSectionEnd)
+		if end < 0 {
+			t.Errorf("%s: the investigation section does not end with a rule", s.Name)
+			continue
+		}
+		got := text[start : start+end]
+		switch {
+		case section == "":
+			section = got
+		case got != section:
+			t.Errorf("%s: the investigation section differs from the other loop skills'", s.Name)
+		}
+		for _, want := range []string{
+			"fixed at three completed correction cycles",
+			"## Correction-loop investigation\n",
+			"[Correction-loop investigation](#correction-loop-investigation)",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not contain %q", s.Name, want)
+			}
+		}
+	}
+	if seen != len(loopSkills) {
+		t.Errorf("found %d of the %d loop skills", seen, len(loopSkills))
+	}
+}
+
 // Skills are installed into consumers' skill directories, away from this
 // repository. A relative link may therefore point only at another installed
 // skill file; a link into this repository's documents would be broken (#224).

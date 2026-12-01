@@ -95,6 +95,8 @@ The review result is recorded on the originating issue. That issue record is the
 
 If the review requires changes, correct them and return the complete corrected change for independent re-review. Addressing findings does not by itself restore approval; only the re-review does.
 
+Each correction and re-review records its correction cycle, counted across the issue and its pull requests. When three cycles have completed and blocking findings remain, corrections pause. The reviewer then records a bounded loop investigation on the issue, and correction resumes only on its recorded basis, or after a Workflow Owner decision where one is required. Three cycles is not a limit on corrections, and reaching it never approves the change. See [Correction-loop investigation](skills/application-implementation-workflow/SKILL.md#correction-loop-investigation).
+
 ### 6. Commit, push, and open a pull request
 
 Only after independent approval:
