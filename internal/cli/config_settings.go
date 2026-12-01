@@ -59,7 +59,10 @@ type configOption struct {
 
 	// get returns the configured value in the flag's format, one entry per
 	// list item, or nil when the option is not set.
-	get    func(*projectConfig) []string
+	get func(*projectConfig) []string
+	// keys returns, for a list, the name remove takes for each item, in
+	// the order get returns the items.
+	keys   func(*projectConfig) []string
 	set    func(c *projectConfig, value string) error
 	unset  func(*projectConfig)
 	add    func(c *projectConfig, value string) error
@@ -618,6 +621,13 @@ func listOption[T any](name, format, about, key, field string, spec listSpec[T])
 			var out []string
 			for _, item := range spec.read(c) {
 				out = append(out, spec.format(item))
+			}
+			return out
+		},
+		keys: func(c *projectConfig) []string {
+			var out []string
+			for _, item := range spec.read(c) {
+				out = append(out, spec.key(item))
 			}
 			return out
 		},
