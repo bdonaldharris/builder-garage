@@ -509,6 +509,8 @@ At invocation start, inspect the governing issue and its latest Agent #2 impleme
 
 Do not remain active waiting for a future state. A state that does not exist yet is a terminal boundary for the current invocation.
 
+**Confirm the record location first.** This skill's records are durable on the governing GitHub issue and, once it exists, the pull request (F8). If the governing GitHub issue, or an existing pull request, does not exist or cannot be read, stop with a `MATERIAL BLOCKER` before staging, committing, pushing, or opening anything. Name the missing record location, and state that F8 requires the record to be durable there. Do not offer a local file or developer-local history as a substitute record. A pull request that does not exist yet is not a missing record location. Opening it is this skill's work, as [No PR exists](#no-pr-exists) describes.
+
 ## No PR exists
 
 When no integration PR exists and a durable approving Agent #2 implementation review exists on the originating issue for the exact approved artifact, Agent #1 may:

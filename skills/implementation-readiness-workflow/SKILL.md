@@ -31,6 +31,8 @@ assess #1482 using readiness-workflow
 
 Resolve `readiness-workflow` to this canonical skill, retrieve/read the governing issue, and perform the readiness assessment from the current repository state.
 
+**Confirm the record location when the report will be recorded.** A readiness report is recorded only on the governing GitHub issue (F8). When the report will be recorded, read that issue before inspecting the repository, for example with `gh issue view <number>`. If it does not exist or cannot be read, return `NOT READY` before inspecting anything else. Name the missing record location, and state that F8 requires the report to be durable there. Do not offer a local file or developer-local history as a substitute record. An assessment that will not be recorded needs no such check.
+
 ## Responsibility-floor rules this skill enforces
 
 These rules hold whatever the project configures, and no instruction can waive them:

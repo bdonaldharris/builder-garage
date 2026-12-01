@@ -21,6 +21,7 @@ An unmet acceptance criterion, or a defect, in the current change stays a review
 
 - **Explicit authorization.** An issue is created only when the Builder explicitly authorizes creating it in the current task. A recommendation is not authorization, and neither is approval of a plan, report, or review.
 - **Durable evidence.** Every issue links durable GitHub records. An evidence-producing role authors only after its own record is written and verified.
+- **Readable sources first.** Before checking for duplicates or drafting, `issue-authoring-workflow` confirms that each named source can be read on GitHub, and that the target is a GitHub repository. If either check fails, it reports and stops, and creates nothing ([#244](https://github.com/bdonaldharris/builder-garage/issues/244)).
 - **Duplicate check.** Open and closed issues are searched, read-only, before drafting. Candidates are shown to the Builder, and never commented on, closed, or linked.
 - **Template resolution.**
   1. The repository's `.github/ISSUE_TEMPLATE/` files, read directly, because GitHub's GraphQL `issueTemplates` does not list YAML issue forms. `config.yml` is honored.

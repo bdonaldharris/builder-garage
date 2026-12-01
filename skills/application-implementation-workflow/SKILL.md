@@ -624,6 +624,8 @@ The requirement is a real workflow handoff, not merely a different persona. Agen
 ---
 # Phase 1 — Agent #1 implementation
 
+**Confirm the record location before working.** Every implementation and correction record is durable on the governing GitHub issue or pull request (F8). Before inspecting or changing anything, read that issue or pull request, for example with `gh issue view <number>`. If it does not exist or cannot be read, stop with a `MATERIAL BLOCKER` before changing anything. Name the missing record location, and state that F8 requires the record to be durable there. Do not implement first, and do not offer a local file or developer-local history as a substitute record.
+
 Agent #1:
 
 1. reads the governing Issue/PR, acceptance criteria, and relevant prior workflow-state comments;
