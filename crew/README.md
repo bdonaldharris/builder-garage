@@ -29,6 +29,7 @@ A Technician is an agent or a human specialist that performs bounded work and pr
 | `planner` | How should approved work be framed and entered into the backlog, how should proposed project intent be drafted for acceptance, and how should a Builder's intent be expressed as a prompt? | [issue-authoring-workflow](../skills/issue-authoring-workflow/SKILL.md), [project-spec-workflow](../skills/project-spec-workflow/SKILL.md), [prompt-authoring-workflow](../skills/prompt-authoring-workflow/SKILL.md) |
 | `implementer` | Implementation, correction, and integration-PR finalization | [application-implementation-workflow](../skills/application-implementation-workflow/SKILL.md), [integration-pr-review](../skills/integration-pr-review/SKILL.md) |
 | `reviewer` | Was the artifact independently shown to be correct? | [independent-implementation-review](../skills/independent-implementation-review/SKILL.md) |
+| `knowledge` | What was actually built, and how far can that be trusted? | [implementation-knowledge-workflow](../skills/implementation-knowledge-workflow/SKILL.md) |
 
 A planner may prepare evidence, an issue, a draft spec, or a prompt ([#149 decision](https://github.com/bdonaldharris/builder-garage/issues/149#issuecomment-7010610605), item 4; [#142 decision](https://github.com/bdonaldharris/builder-garage/issues/142#issuecomment-7025947870), item 24). It never makes the product, workflow, or acceptance decisions that belong to the Builder or to a configured human authority.
 

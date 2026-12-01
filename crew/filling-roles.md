@@ -35,13 +35,16 @@ Each entry gives what the role answers, where its responsibility ends, and the r
 - **`reviewer`** answers: was the artifact independently shown to be correct? It fills **Agent #2** today.
   - **Ends** at its verified disposition, `APPROVED` or `CHANGES REQUIRED`, or, when a correction-loop investigation is required, at its verified loop-investigation record. It never corrects the artifact. It also stops, without a verdict, when valid Agent #1 completion evidence is missing. See [independent-implementation-review: Prerequisite](../skills/independent-implementation-review/SKILL.md#prerequisite-valid-agent-1-completion-evidence) and [Invocation boundary](../skills/independent-implementation-review/SKILL.md#invocation-boundary).
   - **Record:** `[AGENT #2 — INDEPENDENT REVIEW]` with an evidence block. It is posted on the originating issue, where it is authoritative, or on the pull request for a triggered PR review, where it is supplemental. See [Review record](../skills/independent-implementation-review/SKILL.md#review-record). A loop investigation is a prose comment on the governing issue. See [Correction-loop investigation](../skills/independent-implementation-review/SKILL.md#correction-loop-investigation).
+- **`knowledge`** answers: what was actually built, and how far can that be trusted?
+  - **Ends** when the explanation, a question, or a handoff is given to the Builder. It changes, decides, and reviews nothing, and it stops when a request reaches another role. See [implementation-knowledge-workflow: Executing role](../skills/implementation-knowledge-workflow/SKILL.md#executing-role) and [Handoffs](../skills/implementation-knowledge-workflow/SKILL.md#handoffs).
+  - **Record:** none. The explanation is handed over in the conversation, and saved to a file or published to an issue or pull request only when the Builder asks. A saved or published explanation is not a workflow record. See [Non-mutating default](../skills/implementation-knowledge-workflow/SKILL.md#non-mutating-default).
 
 ### Workflow positions
 
 - **Agent #1** implements and corrects, then hands the artifact to Agent #2 and stops. It writes only Agent #1 markers ([F4](../docs/responsibility-floor.md#rules)). See [application-implementation-workflow: Executing agent identity](../skills/application-implementation-workflow/SKILL.md#executing-agent-identity).
 - **Agent #2** reviews the complete artifact independently, records its disposition, and stops. It writes only the Agent #2 marker. See [independent-implementation-review: Executing agent identity](../skills/independent-implementation-review/SKILL.md#executing-agent-identity).
 
-`discovery`, `readiness`, and `planner` hold no workflow position.
+`discovery`, `readiness`, `planner`, and `knowledge` hold no workflow position.
 
 [Review evidence: Where each record lives](../docs/review-evidence.md#where-each-record-lives) lists every record type, where it is posted, and what it links to.
 
