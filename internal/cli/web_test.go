@@ -192,6 +192,10 @@ func TestWebActivityReturnsNewestStructuredEventsAndFilters(t *testing.T) {
 		return rr
 	}
 
+	// Local history remains readable if the running server can no longer load the project configuration.
+	if err := os.WriteFile(configPathIn(project), []byte("unknown: true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	rr := request(s.url() + "activity")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("activity = %d: %s", rr.Code, rr.Body.String())
@@ -305,4 +309,68 @@ func TestWebStatusSummaryReportsUnsupportedForgeHost(t *testing.T) {
 	}
 	assertContains(t, text, "the origin host gitlab.com is not github.com or the GitHub Enterprise Server host named by GH_HOST")
 	assertNotContains(t, text, "gh auth login", "not authenticated")
+}
+
+func TestWebConfigurationDiagnostics(t *testing.T) {
+	project := webProject(t)
+	configPath := configPathIn(project)
+	setConfig := func(contents string) {
+		t.Helper()
+		if err := os.WriteFile(configPath, []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const unknownField = "future_option"
+	invalid := validConfigYAML + unknownField + ": true\n"
+	setConfig(invalid)
+	if server, err := newWebServer(project, 0, webEnv{}); err == nil {
+		server.listener.Close()
+		t.Fatal("server started with an unknown configuration field")
+	} else if !strings.Contains(err.Error(), unknownField) {
+		t.Fatalf("startup error lost the parser diagnostic: %v", err)
+	}
+
+	setConfig(validConfigYAML)
+	server, err := newWebServer(project, 0, webEnv{Verify: skillsEnv{GarageVersion: "v1.2.3-test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.listener.Close()
+
+	page := func() string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, server.url(), nil)
+		req.AddCookie(&http.Cookie{Name: "garage_web_capability", Value: server.capability})
+		rr := httptest.NewRecorder()
+		server.handler().ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("page returned %d", rr.Code)
+		}
+		return rr.Body.String()
+	}
+
+	setConfig(invalid)
+	body := page()
+	for _, want := range []string{"Configuration unavailable", "field future_option not found"} {
+		if strings.Count(body, want) != 2 {
+			t.Errorf("expected %q in both affected panels", want)
+		}
+	}
+	for _, want := range []string{"Garage v1.2.3-test", "garage version", "garage config validate", "garage web"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing recovery information %q", want)
+		}
+	}
+
+	setConfig(strings.Replace(validConfigYAML, "project:\n", "project:\n  integration_branch: restored\n", 1))
+	body = page()
+	for _, want := range []string{">restored<", "None declared", "None configured", "Verification unavailable: the project configuration declares no skill targets"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("restored page missing %q", want)
+		}
+	}
+	if strings.Contains(body, unknownField) || strings.Contains(body, "Configuration unavailable") {
+		t.Error("restored page still reports the configuration failure")
+	}
 }

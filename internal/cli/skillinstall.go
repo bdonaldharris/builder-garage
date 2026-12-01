@@ -682,13 +682,9 @@ type skillsContext struct {
 	Manifest  skillManifest
 }
 
-// prepareSkills loads the valid project configuration, the embedded skills,
+// prepareSkills uses the validated configuration to load the embedded skills,
 // the selected targets, and the manifest. It writes nothing.
-func prepareSkills(ctx context.Context, env skillsEnv, selected []string) (skillsContext, error) {
-	cfg, err := loadValidConfig(env.WorkDir)
-	if err != nil {
-		return skillsContext{}, err
-	}
+func prepareSkills(ctx context.Context, env skillsEnv, cfg projectConfig, selected []string) (skillsContext, error) {
 	var declared []skillTarget
 	if cfg.Tooling != nil && cfg.Tooling.SkillTargets != nil {
 		declared = *cfg.Tooling.SkillTargets
@@ -892,7 +888,11 @@ var errSkillsNotCurrent = errors.New("installed skills are not all current")
 // verifySkills inspects the selected targets and writes a report. It never
 // writes to any skill target, the manifest, or the backups.
 func verifySkills(ctx context.Context, env skillsEnv, selected []string, w io.Writer) error {
-	verification, err := inspectSkills(ctx, env, selected)
+	cfg, err := loadValidConfig(env.WorkDir)
+	if err != nil {
+		return err
+	}
+	verification, err := inspectSkills(ctx, env, cfg, selected)
 	if err != nil {
 		return err
 	}
@@ -916,8 +916,8 @@ type skillVerification struct {
 	Problems   int
 }
 
-func inspectSkills(ctx context.Context, env skillsEnv, selected []string) (skillVerification, error) {
-	sc, err := prepareSkills(ctx, env, selected)
+func inspectSkills(ctx context.Context, env skillsEnv, cfg projectConfig, selected []string) (skillVerification, error) {
+	sc, err := prepareSkills(ctx, env, cfg, selected)
 	if err != nil {
 		return skillVerification{}, err
 	}
@@ -1050,7 +1050,11 @@ var errInstallRefused = errors.New("installation refused; nothing was changed")
 // any collision exists, when a modified or unmanaged copy would be replaced
 // without consent, or when a copy cannot be replaced safely.
 func installSkills(ctx context.Context, env skillsEnv, opts installOptions, w io.Writer) error {
-	sc, err := prepareSkills(ctx, env, opts.Targets)
+	cfg, err := loadValidConfig(env.WorkDir)
+	if err != nil {
+		return err
+	}
+	sc, err := prepareSkills(ctx, env, cfg, opts.Targets)
 	if err != nil {
 		return err
 	}
