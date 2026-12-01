@@ -31,6 +31,11 @@ var errConfirmationRequired = errors.New("the change was not confirmed")
 type configChange struct {
 	// apply makes the change to a candidate configuration.
 	apply func(*projectConfig) error
+	// steps, when set, replace apply: a consolidated change made one
+	// command at a time, so that the document is edited as the same
+	// commands would edit it in sequence. Only the final result is
+	// validated.
+	steps []func(*projectConfig) error
 	// retiredUnset marks "unset conditional-guidance" alone, the only change
 	// that may be made to an invalid configuration, and only when the
 	// result validates (#64 decision 2).
@@ -101,13 +106,34 @@ func planConfigChange(projectDir string, change configChange) (configPlan, error
 			formatProblems(problems))
 	}
 
-	// A second decode of the same bytes is an independent copy to change.
-	candidate, err := decodeConfig(data)
-	if err != nil {
-		return configPlan{}, stop("%v", err)
+	steps := change.steps
+	if steps == nil {
+		steps = []func(*projectConfig) error{change.apply}
 	}
-	if err := change.apply(&candidate); err != nil {
-		return configPlan{}, stop("%v", err)
+	// Each step changes an independent copy of the configuration so far,
+	// and its edit is merged into the document before the next step.
+	candidate := before
+	var removedComments []string
+	for i, step := range steps {
+		current := data
+		if i > 0 {
+			if current, err = encodeDocument(&doc); err != nil {
+				return configPlan{}, err
+			}
+		}
+		next, err := decodeConfig(current)
+		if err != nil {
+			return configPlan{}, stop("%v", err)
+		}
+		if err := step(&next); err != nil {
+			return configPlan{}, stop("%v", err)
+		}
+		removed, err := editDocument(&doc, candidate, next)
+		if err != nil {
+			return configPlan{}, err
+		}
+		removedComments = append(removedComments, removed...)
+		candidate = next
 	}
 	if problems := validateConfig(candidate); problems != nil {
 		return configPlan{}, stop("the result would not be a valid configuration:\n%s", formatProblems(problems))
@@ -117,10 +143,6 @@ func planConfigChange(projectDir string, change configChange) (configPlan, error
 		return plan, nil
 	}
 
-	removedComments, err := editDocument(&doc, before, candidate)
-	if err != nil {
-		return configPlan{}, err
-	}
 	content, err := encodeDocument(&doc)
 	if err != nil {
 		return configPlan{}, err

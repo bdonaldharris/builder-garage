@@ -102,6 +102,34 @@ func buildConfigChange(req configRequest) (configChange, error) {
 	}
 }
 
+// maxConfigBatch bounds the commands one consolidated change may hold.
+const maxConfigBatch = 64
+
+// buildConfigChanges builds a consolidated change: each request is checked by
+// buildConfigChange, and the returned change applies them in order. Only the
+// combined result is validated, when the change is planned. The retired
+// setting's exception applies only to a change that is exactly its unset, as
+// in "garage config unset conditional-guidance".
+func buildConfigChanges(reqs []configRequest) (configChange, error) {
+	switch {
+	case len(reqs) == 0:
+		return configChange{}, fmt.Errorf("there are no changes to make")
+	case len(reqs) > maxConfigBatch:
+		return configChange{}, fmt.Errorf("at most %d changes can be made together, not %d", maxConfigBatch, len(reqs))
+	case len(reqs) == 1:
+		return buildConfigChange(reqs[0])
+	}
+	var batch configChange
+	for _, req := range reqs {
+		change, err := buildConfigChange(req)
+		if err != nil {
+			return configChange{}, err
+		}
+		batch.steps = append(batch.steps, change.apply)
+	}
+	return batch, nil
+}
+
 // companionChanges returns the changes that set each companion with owner,
 // in a fixed order, refusing a companion that belongs to another setting.
 func companionChanges(owner configOption, companions map[string][]string) ([]func(*projectConfig) error, error) {

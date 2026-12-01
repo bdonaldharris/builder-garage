@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,11 +25,16 @@ type webConfigFixture struct {
 // the working directory, so a CLI fixture can be used alongside it.
 func newWebConfigFixture(t *testing.T, content string) *webConfigFixture {
 	t.Helper()
+	return newWebConfigFixtureWith(t, content, webEnv{})
+}
+
+func newWebConfigFixtureWith(t *testing.T, content string, env webEnv) *webConfigFixture {
+	t.Helper()
 	dir := t.TempDir()
 	path := configPathIn(dir)
 	// The server starts only on a valid file; content may be invalid.
 	writeFile(t, path, validConfigYAML)
-	s, err := newWebServer(dir, 0, webEnv{})
+	s, err := newWebServer(dir, 0, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +89,7 @@ func (f *webConfigFixture) request(method, endpoint string, body any, o webReque
 	return rr
 }
 
-func (f *webConfigFixture) post(endpoint string, body any) (int, webConfigResult) {
+func (f *webConfigFixture) post(endpoint string, body webConfigChange) (int, webConfigResult) {
 	f.t.Helper()
 	rr := f.request(http.MethodPost, endpoint, body, webRequestOptions{})
 	var result webConfigResult
@@ -93,16 +99,22 @@ func (f *webConfigFixture) post(endpoint string, body any) (int, webConfigResult
 	return rr.Code, result
 }
 
-// change previews req, then saves it with the preview's token.
-func (f *webConfigFixture) change(req configRequest) webConfigResult {
+func (f *webConfigFixture) preview(reqs ...configRequest) (int, webConfigResult) {
 	f.t.Helper()
-	code, preview := f.post("config/preview", req)
+	return f.post("config/preview", webConfigChange{Changes: reqs})
+}
+
+// change previews reqs as one consolidated change, then saves it with the
+// preview's token.
+func (f *webConfigFixture) change(reqs ...configRequest) webConfigResult {
+	f.t.Helper()
+	code, preview := f.preview(reqs...)
 	if code != http.StatusOK {
-		f.t.Fatalf("preview %+v = %d: %s", req, code, preview.Error)
+		f.t.Fatalf("preview %+v = %d: %s", reqs, code, preview.Error)
 	}
-	code, saved := f.post("config/save", webConfigChange{configRequest: req, Token: preview.Token})
+	code, saved := f.post("config/save", webConfigChange{Changes: reqs, Token: preview.Token})
 	if code != http.StatusOK {
-		f.t.Fatalf("save %+v = %d: %s", req, code, saved.Error)
+		f.t.Fatalf("save %+v = %d: %s", reqs, code, saved.Error)
 	}
 	return saved
 }
@@ -118,6 +130,32 @@ func (f *webConfigFixture) view() webConfigView {
 		f.t.Fatal(err)
 	}
 	return view
+}
+
+// options returns every option the view offers, by name, and each one's
+// category.
+func viewOptions(view webConfigView) (map[string]webConfigOption, map[string]string) {
+	options, categories := map[string]webConfigOption{}, map[string]string{}
+	for _, c := range view.Categories {
+		for _, s := range c.Settings {
+			for _, o := range s.Options {
+				options[o.Name] = o
+				categories[o.Name] = c.ID
+			}
+		}
+	}
+	return options, categories
+}
+
+func viewSetting(view webConfigView, id string) (webConfigSetting, bool) {
+	for _, c := range view.Categories {
+		for _, s := range c.Settings {
+			if s.ID == id {
+				return s, true
+			}
+		}
+	}
+	return webConfigSetting{}, false
 }
 
 // cliArgs is the "garage config" command for req.
@@ -139,24 +177,42 @@ func cliArgs(req configRequest) []string {
 	return append(args, "--yes")
 }
 
-func TestWebConfigViewOffersEveryCLISettingWithItsCommands(t *testing.T) {
+func set(name, value string) configRequest {
+	return configRequest{Verb: verbSet, Settings: []string{name}, Value: value}
+}
+
+func TestWebConfigViewPlacesEveryCLISettingInOneCategory(t *testing.T) {
 	f := newWebConfigFixture(t, commentedConfigYAML)
 	view := f.view()
 	if !view.Editable || view.Problem != "" || !strings.Contains(view.Note, "does not commit, push") {
 		t.Fatalf("view = editable %v, problem %q, note %q", view.Editable, view.Problem, view.Note)
 	}
-	offered := map[string]webConfigOption{}
-	for _, s := range view.Settings {
-		for _, o := range s.Options {
-			offered[o.Name] = o
+	var ids []string
+	for _, c := range view.Categories {
+		ids = append(ids, c.ID)
+		if c.Title == "" || c.Heading == "" || c.Description == "" || len(c.Settings) == 0 {
+			t.Errorf("category %+v is incomplete", c)
 		}
 	}
-	for _, o := range allOptions() {
-		got, ok := offered[o.name]
-		if !ok {
-			t.Errorf("the web offers no control for %s", o.name)
+	if want := []string{"workflow", "authorities", "manuals", "harnesses", "stacks", "advanced"}; !slices.Equal(ids, want) {
+		t.Errorf("categories = %v, want the approved design's %v", ids, want)
+	}
+
+	seen := map[string]int{}
+	for _, c := range view.Categories {
+		for _, s := range c.Settings {
+			for _, o := range s.Options {
+				seen[o.Name]++
+			}
+		}
+	}
+	options, categories := viewOptions(view)
+	for i, o := range allOptions() {
+		if seen[o.name] != 1 {
+			t.Errorf("%s appears %d times in the categories, want once", o.name, seen[o.name])
 			continue
 		}
+		got := options[o.name]
 		var want []string
 		switch {
 		case o.kind == optionList:
@@ -171,48 +227,90 @@ func TestWebConfigViewOffersEveryCLISettingWithItsCommands(t *testing.T) {
 		if !slices.Equal(got.Verbs, want) {
 			t.Errorf("%s offers %v, want the CLI's %v", o.name, got.Verbs, want)
 		}
+		if got.Order != i {
+			t.Errorf("%s order = %d, want its registry position %d", o.name, got.Order, i)
+		}
 	}
-	if len(offered) != len(allOptions()) {
-		t.Errorf("the web offers %d settings, the CLI %d", len(offered), len(allOptions()))
+	if len(seen) != len(allOptions()) {
+		t.Errorf("the view offers %d options, the CLI %d", len(seen), len(allOptions()))
+	}
+	for name, want := range map[string]string{
+		"integration-branch": "workflow", "release-branch": "workflow", "discovery": "workflow", "small-corrections": "workflow",
+		"workflow-owner": "authorities", "small-correction-classifier": "authorities",
+		"manual": "manuals", "skill-target": "harnesses", "stack": "stacks",
+		"pr-review-trigger": "advanced", "automated-reviewer": "advanced", "conditional-guidance": "advanced",
+	} {
+		if categories[name] != want {
+			t.Errorf("%s is in %q, want %q", name, categories[name], want)
+		}
 	}
 
-	if o := offered["integration-branch"]; !slices.Equal(o.Values, []string{"main"}) {
+	if o := options["integration-branch"]; !slices.Equal(o.Values, []string{"main"}) {
 		t.Errorf("integration-branch values = %v", o.Values)
 	}
-	if o := offered["release-branch"]; len(o.Values) != 0 || o.Default == "" {
-		t.Errorf("an unset setting should show its default: %+v", o)
+	if s, _ := viewSetting(view, "project.integration_branch"); !s.Configured || s.Label != "Integration branch" || s.Description == "" {
+		t.Errorf("integration branch setting = %+v", s)
 	}
-	if o := offered["manual"]; !slices.Equal(o.Values, []string{"go@0.1"}) || !slices.Equal(o.Keys, []string{"go"}) {
-		t.Errorf("manual values %v keys %v", o.Values, o.Keys)
+	if s, _ := viewSetting(view, "project.release_branch"); s.Configured || s.Label != "Hotfix destination" || s.Options[0].Default == "" {
+		t.Errorf("an unset setting should be Default with its default shown: %+v", s)
 	}
-	if o := offered["small-corrections"]; !slices.Equal(o.Choices, []string{"enabled", "disabled"}) ||
-		len(o.Companions) != 2 {
-		t.Errorf("small-corrections = %+v", o)
+	if s, _ := viewSetting(view, "project.guidance#manual"); !s.Configured || len(s.Options) != 1 ||
+		!slices.Equal(s.Options[0].Values, []string{"go@0.1"}) || !slices.Equal(s.Options[0].Keys, []string{"go"}) {
+		t.Errorf("manuals setting = %+v", s)
 	}
-	if o := offered["small-correction-classifier"]; o.CompanionOf != "small-corrections" {
-		t.Errorf("small-correction-classifier companion of %q", o.CompanionOf)
+	if s, _ := viewSetting(view, "project.guidance#conditional-guidance"); s.Configured || len(s.Options) != 1 {
+		t.Errorf("the absent retired setting = %+v", s)
 	}
-	for _, s := range view.Settings {
-		if (s.Label == "Workflow Owner" || s.Label == "Stacked pull requests") && s.ReviewNote == "" {
-			t.Errorf("%s has no review note", s.Label)
+	for _, id := range []string{"project.authorities.workflow_owner", "project.stacks"} {
+		if s, _ := viewSetting(view, id); s.ReviewNote == "" {
+			t.Errorf("%s has no review note", id)
+		}
+	}
+	catalog, _ := embeddedManualCatalog()
+	if len(view.Manuals) != len(catalog) || len(view.Harnesses) != len(supportedHarnesses) {
+		t.Errorf("choices: %d manuals (catalog %d), %d harnesses", len(view.Manuals), len(catalog), len(view.Harnesses))
+	}
+}
+
+func TestWebConfigBranchSuggestionsComeFromLocalGit(t *testing.T) {
+	var gotArgs []string
+	git := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		gotArgs = args
+		return []byte("refs/heads/staging\nrefs/heads/issue-1\nrefs/remotes/origin/HEAD\nrefs/remotes/origin/main\nrefs/remotes/origin/staging\nrefs/remotes/upstream/release/v1\n"), nil
+	}
+	f := newWebConfigFixtureWith(t, validConfigYAML, webEnv{History: historyEnv{Git: git}})
+	if got, want := f.view().Branches, []string{"issue-1", "main", "release/v1", "staging"}; !slices.Equal(got, want) {
+		t.Errorf("branches = %v, want %v", got, want)
+	}
+	if len(gotArgs) == 0 || gotArgs[0] != "for-each-ref" {
+		t.Errorf("git was run with %v, want a local for-each-ref", gotArgs)
+	}
+
+	failing := func(context.Context, string, ...string) ([]byte, error) {
+		return nil, errors.New("not a git repository")
+	}
+	for name, env := range map[string]webEnv{"no git": {}, "git fails": {History: historyEnv{Git: failing}}} {
+		f := newWebConfigFixtureWith(t, validConfigYAML, env)
+		if got := f.view(); got.Branches == nil || len(got.Branches) != 0 || !got.Editable {
+			t.Errorf("%s: branches = %v, editable %v; want none, still editable", name, got.Branches, got.Editable)
 		}
 	}
 }
 
 func TestWebConfigPreviewWritesNothingAndSaveWritesTheChange(t *testing.T) {
 	f := newWebConfigFixture(t, commentedConfigYAML)
-	req := configRequest{Verb: verbSet, Settings: []string{"integration-branch"}, Value: "develop"}
-	code, preview := f.post("config/preview", req)
+	req := set("integration-branch", "develop")
+	code, preview := f.preview(req)
 	if code != http.StatusOK || !strings.Contains(preview.Report, "integration-branch: main -> develop") || preview.Token == "" {
 		t.Fatalf("preview = %d %+v", code, preview)
 	}
 	if readFile(t, f.path) != commentedConfigYAML {
 		t.Fatal("a preview wrote the file")
 	}
-	if _, again := f.post("config/preview", req); again.Token != preview.Token {
+	if _, again := f.preview(req); again.Token != preview.Token {
 		t.Error("the token changed although the file did not")
 	}
-	code, saved := f.post("config/save", webConfigChange{configRequest: req, Token: preview.Token})
+	code, saved := f.post("config/save", webConfigChange{Changes: []configRequest{req}, Token: preview.Token})
 	if code != http.StatusOK || saved.Report != preview.Report {
 		t.Fatalf("save = %d %+v", code, saved)
 	}
@@ -220,50 +318,88 @@ func TestWebConfigPreviewWritesNothingAndSaveWritesTheChange(t *testing.T) {
 	if got := readFile(t, f.path); got != want {
 		t.Errorf("file after save:\n%s\nwant:\n%s", got, want)
 	}
+	if s, _ := viewSetting(f.view(), "project.integration_branch"); s.Options[0].Values[0] != "develop" {
+		t.Errorf("the view does not show the saved value: %+v", s)
+	}
 
-	code, nothing := f.post("config/preview", req)
+	code, nothing := f.preview(req)
 	if code != http.StatusOK || !nothing.Nothing {
 		t.Errorf("an unchanged value = %d %+v, want nothing to change", code, nothing)
 	}
 	assertNoDirectoryLeftovers(t, f.dir)
 }
 
-func TestWebConfigRemovesCommentsAsTheCLIReports(t *testing.T) {
+func TestWebConfigConsolidatesChangesAcrossCategories(t *testing.T) {
 	f := newWebConfigFixture(t, commentedConfigYAML)
-	_, preview := f.post("config/preview", configRequest{Verb: verbRemove, Settings: []string{"manual"}, Value: "go"})
-	for _, want := range []string{"manual: remove go@0.1", "will be removed with them", "# Comment on the go manual."} {
+	batch := []configRequest{
+		set("integration-branch", "develop"),
+		set("small-corrections", "enabled"),
+		set("small-corrections-without-issue", "true"),
+		set("small-correction-classifier", "maintainer:alice"),
+		{Verb: verbAdd, Settings: []string{"skill-target"}, Value: "codex"},
+		{Verb: verbRemove, Settings: []string{"manual"}, Value: "go"},
+	}
+	code, preview := f.preview(batch...)
+	if code != http.StatusOK {
+		t.Fatalf("preview = %d: %s", code, preview.Error)
+	}
+	for _, want := range []string{"integration-branch: main -> develop", "small-corrections: disabled (default) -> enabled",
+		"small-correction-classifier: none (default) -> maintainer:alice", "skill-target: add codex", "manual: remove go@0.1",
+		"# Comment on the go manual."} {
 		if !strings.Contains(preview.Report, want) {
-			t.Errorf("preview lacks %q:\n%s", want, preview.Report)
+			t.Errorf("the consolidated preview lacks %q:\n%s", want, preview.Report)
 		}
+	}
+	f.change(batch...)
+	cfg := assertValidFile(t, f.path)
+	if *cfg.Project.IntegrationBranch != "develop" || !*cfg.Project.SmallCorrections.Enabled ||
+		formatAuthority(*cfg.Project.Authorities.SmallCorrectionClassifier) != "maintainer:alice" ||
+		len(*cfg.Tooling.SkillTargets) != 1 || cfg.Project.Guidance != nil {
+		t.Errorf("the consolidated change was not written as previewed: %+v", cfg.Project)
+	}
+
+	// The same batch, one edit at a time, is refused at the first step: the
+	// CLI validates each command, a consolidated change only its result.
+	g := newWebConfigFixture(t, commentedConfigYAML)
+	if code, result := g.preview(batch[1]); code != http.StatusUnprocessableEntity ||
+		!strings.Contains(result.Error, "small-correction-classifier is required when small-corrections is enabled") {
+		t.Errorf("enabling small corrections alone = %d %q", code, result.Error)
 	}
 }
 
 func TestWebConfigWritesWhatTheCLIWrites(t *testing.T) {
-	steps := []configRequest{
-		{Verb: verbSet, Settings: []string{"integration-branch"}, Value: "develop"},
-		{Verb: verbAdd, Settings: []string{"pr-review-trigger"}, Value: "schema|a schema change"},
-		{Verb: verbSet, Settings: []string{"small-corrections"}, Value: "enabled", Companions: map[string][]string{
-			"small-correction-classifier": {"maintainer:alice"}, "small-corrections-without-issue": {"true"}}},
-		{Verb: verbSet, Settings: []string{"discovery"}, Value: "triggers", Companions: map[string][]string{
-			"discovery-trigger": {"schema|a schema change", "auth|an authorization change"}}},
-		{Verb: verbSet, Settings: []string{"automated-reviewer"}, Value: "codex", Companions: map[string][]string{
-			"automated-reviewer-request": {"comment @codex review"}}},
-		{Verb: verbSet, Settings: []string{"workflow-owner"}, Value: "lead maintainer:alice,bob"},
-		{Verb: verbAdd, Settings: []string{"stack"}, Value: "240:active:octocat"},
-		{Verb: verbAdd, Settings: []string{"skill-target"}, Value: "codex"},
-		{Verb: verbRemove, Settings: []string{"manual"}, Value: "go"},
-		{Verb: verbSet, Settings: []string{"discovery"}, Value: "implementer-judgment"},
-		{Verb: verbUnset, Settings: []string{"small-corrections", "small-correction-classifier", "small-corrections-without-issue"}},
+	steps := [][]configRequest{
+		{set("integration-branch", "develop")},
+		{{Verb: verbAdd, Settings: []string{"pr-review-trigger"}, Value: "schema|a schema change"}},
+		{{Verb: verbSet, Settings: []string{"small-corrections"}, Value: "enabled", Companions: map[string][]string{
+			"small-correction-classifier": {"maintainer:alice"}, "small-corrections-without-issue": {"true"}}}},
+		{{Verb: verbSet, Settings: []string{"discovery"}, Value: "triggers", Companions: map[string][]string{
+			"discovery-trigger": {"schema|a schema change", "auth|an authorization change"}}}},
+		{{Verb: verbSet, Settings: []string{"automated-reviewer"}, Value: "codex", Companions: map[string][]string{
+			"automated-reviewer-request": {"comment @codex review"}}}},
+		{set("workflow-owner", "lead maintainer:alice,bob")},
+		// A consolidated change whose steps are each valid writes what the
+		// same commands write in sequence.
+		{
+			{Verb: verbAdd, Settings: []string{"stack"}, Value: "240:active:octocat"},
+			{Verb: verbAdd, Settings: []string{"skill-target"}, Value: "codex"},
+			{Verb: verbRemove, Settings: []string{"manual"}, Value: "go"},
+			set("release-branch", "main"),
+		},
+		{set("discovery", "implementer-judgment")},
+		{{Verb: verbUnset, Settings: []string{"small-corrections", "small-correction-classifier", "small-corrections-without-issue"}}},
 	}
 	_, cliPath := writeConfig(t, commentedConfigYAML)
 	f := newWebConfigFixture(t, commentedConfigYAML)
-	for _, req := range steps {
-		if _, _, err := runCLI(t, "dev", cliArgs(req)...); err != nil {
-			t.Fatalf("CLI %v: %v", cliArgs(req), err)
+	for _, batch := range steps {
+		for _, req := range batch {
+			if _, _, err := runCLI(t, "dev", cliArgs(req)...); err != nil {
+				t.Fatalf("CLI %v: %v", cliArgs(req), err)
+			}
 		}
-		f.change(req)
+		f.change(batch...)
 		if web, cli := readFile(t, f.path), readFile(t, cliPath); web != cli {
-			t.Fatalf("after %v the web wrote:\n%s\nthe CLI wrote:\n%s", cliArgs(req), web, cli)
+			t.Fatalf("after %+v the web wrote:\n%s\nthe CLI wrote:\n%s", batch, web, cli)
 		}
 	}
 	assertValidFile(t, f.path)
@@ -276,18 +412,18 @@ func TestWebConfigRefusesWhatTheCLIRefuses(t *testing.T) {
 		config string
 		req    configRequest
 	}{
-		{"unknown setting", validConfigYAML, configRequest{Verb: verbSet, Settings: []string{"integration_branch"}, Value: "x"}},
+		{"unknown setting", validConfigYAML, set("integration_branch", "x")},
 		{"wrong verb", validConfigYAML, configRequest{Verb: verbAdd, Settings: []string{"integration-branch"}, Value: "x"}},
-		{"set a list", validConfigYAML, configRequest{Verb: verbSet, Settings: []string{"manual"}, Value: "go"}},
-		{"retired setting set", validConfigYAML, configRequest{Verb: verbSet, Settings: []string{"conditional-guidance"}, Value: "x"}},
+		{"set a list", validConfigYAML, set("manual", "go")},
+		{"retired setting set", validConfigYAML, set("conditional-guidance", "x")},
 		{"unset a required setting", validConfigYAML, configRequest{Verb: verbUnset, Settings: []string{"discovery"}}},
 		{"companion of another setting", validConfigYAML, configRequest{Verb: verbSet, Settings: []string{"integration-branch"}, Value: "main",
 			Companions: map[string][]string{"discovery-trigger": {"a|b"}}}},
-		{"incomplete dependent change", validConfigYAML, configRequest{Verb: verbSet, Settings: []string{"small-corrections"}, Value: "enabled"}},
-		{"invalid value", validConfigYAML, configRequest{Verb: verbSet, Settings: []string{"suggestions-backlog"}, Value: "24"}},
+		{"incomplete dependent change", validConfigYAML, set("small-corrections", "enabled")},
+		{"invalid value", validConfigYAML, set("suggestions-backlog", "24")},
 		{"bad list item", validConfigYAML, configRequest{Verb: verbAdd, Settings: []string{"stack"}, Value: "nonsense"}},
 		{"remove a missing item", validConfigYAML, configRequest{Verb: verbRemove, Settings: []string{"manual"}, Value: "go"}},
-		{"invalid file", invalid, configRequest{Verb: verbSet, Settings: []string{"integration-branch"}, Value: "main"}},
+		{"invalid file", invalid, set("integration-branch", "main")},
 		{"retired with another setting", retiredConfigYAML, configRequest{Verb: verbUnset, Settings: []string{"conditional-guidance", "integration-branch"}}},
 	}
 	for _, c := range cases {
@@ -298,33 +434,48 @@ func TestWebConfigRefusesWhatTheCLIRefuses(t *testing.T) {
 				t.Fatalf("the CLI accepted %v", cliArgs(c.req))
 			}
 			f := newWebConfigFixture(t, c.config)
-			code, result := f.post("config/preview", c.req)
-			if code != http.StatusUnprocessableEntity || result.Changed {
-				t.Errorf("preview = %d %+v, want a refusal", code, result)
-			}
-			if result.Error != cliErr.Error() {
-				t.Errorf("web refusal:\n%s\nCLI refusal:\n%s", result.Error, cliErr.Error())
-			}
-			code, _ = f.post("config/save", webConfigChange{configRequest: c.req, Token: strings.Repeat("0", 64)})
-			if code == http.StatusOK {
-				t.Error("a save of a refused change succeeded")
+			for name, batch := range map[string][]configRequest{
+				"alone": {c.req},
+				// A refused edit refuses the whole consolidated change.
+				"in a consolidated change": {set("release-branch", "release"), c.req},
+			} {
+				code, result := f.preview(batch...)
+				if code != http.StatusUnprocessableEntity || result.Changed {
+					t.Errorf("%s: preview = %d %+v, want a refusal", name, code, result)
+				}
+				if name == "alone" && result.Error != cliErr.Error() {
+					t.Errorf("web refusal:\n%s\nCLI refusal:\n%s", result.Error, cliErr.Error())
+				}
+				code, _ = f.post("config/save", webConfigChange{Changes: batch, Token: strings.Repeat("0", 64)})
+				if code == http.StatusOK {
+					t.Errorf("%s: a save of a refused change succeeded", name)
+				}
 			}
 			if readFile(t, f.path) != c.config {
 				t.Error("a refused change was written")
 			}
 		})
 	}
+
+	t.Run("a per-edit refusal keeps the CLI's wording inside a consolidated change", func(t *testing.T) {
+		f := newWebConfigFixture(t, validConfigYAML)
+		_, single := f.preview(configRequest{Verb: verbUnset, Settings: []string{"discovery"}})
+		_, batch := f.preview(set("integration-branch", "develop"), configRequest{Verb: verbUnset, Settings: []string{"discovery"}})
+		if single.Error == "" || batch.Error != single.Error {
+			t.Errorf("batch refusal %q, single refusal %q", batch.Error, single.Error)
+		}
+	})
 }
 
 func TestWebConfigSaveRefusesAChangeMadeAfterThePreview(t *testing.T) {
 	f := newWebConfigFixture(t, commentedConfigYAML)
-	req := configRequest{Verb: verbSet, Settings: []string{"integration-branch"}, Value: "develop"}
-	_, preview := f.post("config/preview", req)
+	batch := []configRequest{set("integration-branch", "develop"), {Verb: verbAdd, Settings: []string{"skill-target"}, Value: "codex"}}
+	_, preview := f.preview(batch...)
 
 	concurrent := strings.Replace(commentedConfigYAML, "main #", "trunk #", 1)
 	writeFile(t, f.path, concurrent)
 
-	code, result := f.post("config/save", webConfigChange{configRequest: req, Token: preview.Token})
+	code, result := f.post("config/save", webConfigChange{Changes: batch, Token: preview.Token})
 	if code != http.StatusConflict || !result.Changed || !strings.Contains(result.Error, "preview the change again") {
 		t.Fatalf("save after a concurrent change = %d %+v, want a conflict", code, result)
 	}
@@ -333,8 +484,8 @@ func TestWebConfigSaveRefusesAChangeMadeAfterThePreview(t *testing.T) {
 	}
 
 	// Previewed again, the change applies to the current content.
-	f.change(req)
-	if got := readFile(t, f.path); !strings.Contains(got, "integration_branch: develop #") {
+	f.change(batch...)
+	if got := readFile(t, f.path); !strings.Contains(got, "integration_branch: develop #") || !strings.Contains(got, "harness: codex") {
 		t.Errorf("the re-previewed change was not written:\n%s", got)
 	}
 	assertNoDirectoryLeftovers(t, f.dir)
@@ -342,7 +493,12 @@ func TestWebConfigSaveRefusesAChangeMadeAfterThePreview(t *testing.T) {
 
 func TestWebConfigRequestBoundaries(t *testing.T) {
 	f := newWebConfigFixture(t, validConfigYAML)
-	req := configRequest{Verb: verbSet, Settings: []string{"integration-branch"}, Value: "develop"}
+	one := webConfigChange{Changes: []configRequest{set("integration-branch", "develop")}}
+	withToken := webConfigChange{Changes: one.Changes, Token: "x"}
+	tooMany := webConfigChange{}
+	for i := 0; i <= maxConfigBatch; i++ {
+		tooMany.Changes = append(tooMany.Changes, set("integration-branch", "develop"))
+	}
 	empty, foreign, embedded := "", "http://localhost", "http://127.0.0.1"
 	cases := []struct {
 		name     string
@@ -353,19 +509,22 @@ func TestWebConfigRequestBoundaries(t *testing.T) {
 		want     int
 	}{
 		{"view without capability", http.MethodGet, "config", nil, webRequestOptions{noCapability: true}, http.StatusUnauthorized},
-		{"preview without capability", http.MethodPost, "config/preview", req, webRequestOptions{noCapability: true}, http.StatusUnauthorized},
-		{"save without capability", http.MethodPost, "config/save", webConfigChange{configRequest: req, Token: "x"}, webRequestOptions{noCapability: true}, http.StatusUnauthorized},
-		{"preview without Origin", http.MethodPost, "config/preview", req, webRequestOptions{origin: &empty}, http.StatusForbidden},
-		{"save without Origin", http.MethodPost, "config/save", webConfigChange{configRequest: req, Token: "x"}, webRequestOptions{origin: &empty}, http.StatusForbidden},
-		{"foreign Origin", http.MethodPost, "config/preview", req, webRequestOptions{origin: &foreign}, http.StatusForbidden},
-		{"embedded loopback Origin", http.MethodPost, "config/preview", req, webRequestOptions{origin: &embedded}, http.StatusOK},
-		{"form body", http.MethodPost, "config/preview", req, webRequestOptions{contentType: "application/x-www-form-urlencoded"}, http.StatusUnsupportedMediaType},
-		{"oversized body", http.MethodPost, "config/preview", nil, webRequestOptions{rawBody: []byte(`{"verb":"set","value":"` + strings.Repeat("x", webConfigBodyLimit) + `"}`)}, http.StatusRequestEntityTooLarge},
-		{"unknown field", http.MethodPost, "config/preview", nil, webRequestOptions{rawBody: []byte(`{"verb":"set","path":"/etc"}`)}, http.StatusBadRequest},
-		{"two objects", http.MethodPost, "config/preview", nil, webRequestOptions{rawBody: []byte(`{"verb":"unset","settings":["manual"]}{}`)}, http.StatusBadRequest},
-		{"save without token", http.MethodPost, "config/save", req, webRequestOptions{}, http.StatusBadRequest},
-		{"preview with token", http.MethodPost, "config/preview", webConfigChange{configRequest: req, Token: "x"}, webRequestOptions{}, http.StatusBadRequest},
-		{"view by POST", http.MethodPost, "config", req, webRequestOptions{}, http.StatusMethodNotAllowed},
+		{"preview without capability", http.MethodPost, "config/preview", one, webRequestOptions{noCapability: true}, http.StatusUnauthorized},
+		{"save without capability", http.MethodPost, "config/save", withToken, webRequestOptions{noCapability: true}, http.StatusUnauthorized},
+		{"preview without Origin", http.MethodPost, "config/preview", one, webRequestOptions{origin: &empty}, http.StatusForbidden},
+		{"save without Origin", http.MethodPost, "config/save", withToken, webRequestOptions{origin: &empty}, http.StatusForbidden},
+		{"foreign Origin", http.MethodPost, "config/preview", one, webRequestOptions{origin: &foreign}, http.StatusForbidden},
+		{"embedded loopback Origin", http.MethodPost, "config/preview", one, webRequestOptions{origin: &embedded}, http.StatusOK},
+		{"form body", http.MethodPost, "config/preview", one, webRequestOptions{contentType: "application/x-www-form-urlencoded"}, http.StatusUnsupportedMediaType},
+		{"oversized body", http.MethodPost, "config/preview", nil, webRequestOptions{rawBody: []byte(`{"changes":[{"verb":"set","value":"` + strings.Repeat("x", webConfigBodyLimit) + `"}]}`)}, http.StatusRequestEntityTooLarge},
+		{"unknown field", http.MethodPost, "config/preview", nil, webRequestOptions{rawBody: []byte(`{"changes":[],"path":"/etc"}`)}, http.StatusBadRequest},
+		{"unknown command field", http.MethodPost, "config/preview", nil, webRequestOptions{rawBody: []byte(`{"changes":[{"verb":"set","path":"/etc"}]}`)}, http.StatusBadRequest},
+		{"two objects", http.MethodPost, "config/preview", nil, webRequestOptions{rawBody: []byte(`{"changes":[]}{}`)}, http.StatusBadRequest},
+		{"no changes", http.MethodPost, "config/preview", webConfigChange{}, webRequestOptions{}, http.StatusUnprocessableEntity},
+		{"too many changes", http.MethodPost, "config/preview", tooMany, webRequestOptions{}, http.StatusUnprocessableEntity},
+		{"save without token", http.MethodPost, "config/save", one, webRequestOptions{}, http.StatusBadRequest},
+		{"preview with token", http.MethodPost, "config/preview", withToken, webRequestOptions{}, http.StatusBadRequest},
+		{"view by POST", http.MethodPost, "config", one, webRequestOptions{}, http.StatusMethodNotAllowed},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -381,26 +540,20 @@ func TestWebConfigRequestBoundaries(t *testing.T) {
 }
 
 func TestWebConfigInvalidConfiguration(t *testing.T) {
-	t.Run("only the retired setting may be removed", func(t *testing.T) {
-		f := newWebConfigFixture(t, validConfigYAML)
-		writeFile(t, f.path, retiredConfigYAML)
+	t.Run("only the retired setting may be removed, on its own", func(t *testing.T) {
+		f := newWebConfigFixture(t, retiredConfigYAML)
 		view := f.view()
 		if view.Editable || !strings.Contains(view.Problem, "garage config unset conditional-guidance") {
 			t.Fatalf("view = editable %v, problem %q", view.Editable, view.Problem)
 		}
-		var retired *webConfigOption
-		for _, s := range view.Settings {
-			for i := range s.Options {
-				if s.Options[i].Name == "conditional-guidance" {
-					retired = &s.Options[i]
-				}
-			}
+		if s, ok := viewSetting(view, "project.guidance#conditional-guidance"); !ok || !s.Configured || len(s.Options[0].Values) == 0 {
+			t.Fatalf("the retired setting is not shown: %+v", s)
 		}
-		if retired == nil || len(retired.Values) == 0 {
-			t.Fatalf("the retired setting is not shown: %+v", retired)
-		}
-		if code, _ := f.post("config/preview", configRequest{Verb: verbSet, Settings: []string{"integration-branch"}, Value: "main"}); code != http.StatusUnprocessableEntity {
+		if code, _ := f.preview(set("integration-branch", "main")); code != http.StatusUnprocessableEntity {
 			t.Errorf("a change to an invalid file = %d", code)
+		}
+		if code, _ := f.preview(configRequest{Verb: verbUnset, Settings: []string{"conditional-guidance"}}, set("integration-branch", "main")); code != http.StatusUnprocessableEntity {
+			t.Errorf("the retired removal with another change = %d, want a refusal", code)
 		}
 		f.change(configRequest{Verb: verbUnset, Settings: []string{"conditional-guidance"}})
 		assertValidFile(t, f.path)
@@ -437,8 +590,8 @@ func TestWebConfigInvalidConfiguration(t *testing.T) {
 			t.Fatal(err)
 		}
 		view := f.view()
-		if view.Editable || len(view.Settings) != 0 || !strings.Contains(view.Problem, "future_option") {
-			t.Errorf("view = editable %v, %d settings, problem %q", view.Editable, len(view.Settings), view.Problem)
+		if view.Editable || len(view.Categories) != 0 || !strings.Contains(view.Problem, "future_option") {
+			t.Errorf("view = editable %v, %d categories, problem %q", view.Editable, len(view.Categories), view.Problem)
 		}
 		if rr := f.request(http.MethodGet, "activity", nil, webRequestOptions{}); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"number":12`) {
 			t.Errorf("activity with an unreadable configuration = %d: %s", rr.Code, rr.Body.String())
@@ -446,16 +599,57 @@ func TestWebConfigInvalidConfiguration(t *testing.T) {
 	})
 }
 
-func TestWebPageNoLongerClaimsToBeReadOnly(t *testing.T) {
+func TestWebConfigurationViewAndNavigation(t *testing.T) {
 	f := newWebConfigFixture(t, validConfigYAML)
-	rr := f.request(http.MethodGet, "", nil, webRequestOptions{})
-	body := rr.Body.String()
-	if strings.Contains(strings.ToLower(body), "read only") || strings.Contains(strings.ToLower(body), "read-only") {
-		t.Error("the page still describes itself as read-only")
-	}
-	for _, want := range []string{`id="open-config"`, `id="config-dialog"`, "settings changes stay on this computer"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the page lacks %q", want)
+	f.s.env.Verify.GarageVersion = "v9.9.9-test"
+	page := func(endpoint string, o webRequestOptions) string {
+		t.Helper()
+		rr := f.request(http.MethodGet, endpoint, nil, o)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("%q = %d", endpoint, rr.Code)
 		}
+		return rr.Body.String()
+	}
+
+	if body := page("configuration", webRequestOptions{noCapability: true}); !strings.Contains(body, "Garage local access") || strings.Contains(body, "config-layout") {
+		t.Error("the Configuration view without the capability is not the access bootstrap")
+	}
+
+	overview := page("", webRequestOptions{})
+	configuration := page("configuration", webRequestOptions{})
+	for name, body := range map[string]string{"overview": overview, "configuration": configuration} {
+		lower := strings.ToLower(body)
+		if strings.Contains(lower, "read only") || strings.Contains(lower, "read-only") {
+			t.Errorf("the %s page describes itself as read-only", name)
+		}
+		for _, want := range []string{`<nav class="views"`, `href="./"`, `href="configuration"`, "Garage v9.9.9-test · Local"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("the %s page lacks %q", name, want)
+			}
+		}
+		if strings.Contains(body, `id="config-dialog"`) {
+			t.Errorf("the %s page still has the settings modal", name)
+		}
+	}
+	for _, want := range []string{`href="./" aria-current="page"`, `id="activity-list"`, `<a class="details-button" href="configuration">`} {
+		if !strings.Contains(overview, want) {
+			t.Errorf("overview lacks %q", want)
+		}
+	}
+	if strings.Contains(overview, `class="config-layout"`) {
+		t.Error("overview contains the Configuration view")
+	}
+	for _, want := range []string{`href="configuration" aria-current="page"`, "Configuration editing", `class="config-layout"`,
+		`id="config-categories"`, `id="config-rows"`, `id="config-status"`, "Discard changes", "Review changes",
+		`<code>.garage/config.yaml</code>`, "Local changes only.", `id="review-dialog"`} {
+		if !strings.Contains(configuration, want) {
+			t.Errorf("the Configuration view lacks %q", want)
+		}
+	}
+	if strings.Contains(configuration, `id="activity-list"`) {
+		t.Error("the Configuration view contains the Overview dashboard")
+	}
+	if rr := f.request(http.MethodGet, "configuration/x", nil, webRequestOptions{}); rr.Code != http.StatusNotFound {
+		t.Errorf("an unknown view = %d, want 404", rr.Code)
 	}
 }
