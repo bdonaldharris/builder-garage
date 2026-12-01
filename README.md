@@ -365,7 +365,7 @@ The Agent #2 invocation is not complete until that durable comment has been succ
 
 The [Crew](crew/README.md) describes who does the work:
 - **Human authorities** make accountable decisions.
-- **Technicians** perform bounded work: `discovery`, `readiness`, `planner`, `implementer`, and `reviewer`.
+- **Technicians** perform bounded work: `discovery`, `readiness`, `planner`, `implementer`, `reviewer`, and `knowledge`.
 - **Agent #1 and Agent #2** are workflow positions in the implementation and review sequence. Today the implementer fills Agent #1 and the reviewer fills Agent #2.
 
 Whichever Technicians fill the positions, the same execution context never both implements and independently reviews the same artifact.
@@ -436,6 +436,7 @@ Shorthand is an invocation alias only. The canonical skill remains the single so
 | `author-issue` | `issue-authoring-workflow` |
 | `spec-design` | `project-spec-workflow` |
 | `prompt-author` | `prompt-authoring-workflow` |
+| `impl-knowledge` | `implementation-knowledge-workflow` |
 
 ## Skills
 
@@ -448,6 +449,7 @@ Canonical reusable engineering procedures live under `skills/`.
 - [`issue-authoring-workflow`](skills/issue-authoring-workflow/SKILL.md) (`author-issue`) — Executes as the **planner** Technician. It authors a GitHub issue from durable evidence or a durable decision, and only with the Builder's explicit authorization. It checks for duplicates read-only, resolves the repository's template or Garage's fallback, confirms the full draft, and records the authoring role and evidence ([Issue authoring](docs/issue-authoring.md)). An authored issue never authorizes implementing it. The discovery, implementation, and review skills author their own follow-ups from their own records, under the same procedure.
 - [`project-spec-workflow`](skills/project-spec-workflow/SKILL.md) (`spec-design`) — Executes as the **planner** Technician. It drafts a project-level specification for a greenfield project, or for an existing project from a verified discovery report. It asks about intent rather than invent it, keeps observed behavior apart from intended behavior, and lists unmade decisions as pending for the product-intent acceptor. It writes no file: the spec reaches `docs/specs/` through a reviewed change whose issue names it ([Project specs](docs/project-specs.md)).
 - [`prompt-authoring-workflow`](skills/prompt-authoring-workflow/SKILL.md) (`prompt-author`) — Executes as the **planner** Technician. It turns a developer's stated intent into a prompt for working with agents: a workflow invocation that names the action, location, and canonical skill, a question or exploration request, or a reusable template with marked placeholders. It reports missing requirements as gaps that belong in the issue, and owns the prompt rules the other skills follow. It displays the prompt, and saves it only when asked, to the Builder's path or `.garage/prompts/`, never committing it. A prompt never declares that work is ready to begin.
+- [`implementation-knowledge-workflow`](skills/implementation-knowledge-workflow/SKILL.md) (`impl-knowledge`) — Executes as the **knowledge** Technician. It explains what was actually built, a feature, component or service, subsystem, cross-cutting concern, or whole application, for the audience, depth, and purpose the Builder names. It grounds each claim in evidence at an identified revision, labels it under the shared evidence-grounding procedure ([Evidence grounding](docs/evidence-grounding.md)), and states what it did and did not inspect. It is optional, and changes nothing by default: it saves or publishes an explanation only when the Builder explicitly asks, and an explanation is never a workflow record.
 - [`integration-pr-review`](skills/integration-pr-review/SKILL.md) (`pr-review`) — Executes as **Agent #1 — Implementation Agent** for PR-side integration/finalization responsibilities. It governs durable PR workflow-state comments, artifact equivalence with the issue-approved change, the PR-review triggers and the role-based Agent #2 PR Review Request, hard Agent #2 disposition boundaries, required verified Agent #2 disposition on the PR itself when a PR review occurs, Agent #2-owned final correction approval, Environment / Deployment Requirements gating, and merge convergence without a post-correction review loop. Automated reviewers are optional input.
 
 ## Engineering principles
