@@ -515,6 +515,14 @@ func (s *webServer) statusSummary(ctx context.Context, number int) webWorkflowSt
 	}
 	if err != nil {
 		result.Problem = err.Error()
+		// Carry the reason status printed, such as a refused origin host
+		// (#243), so the view states the same cause as the CLI.
+		for _, line := range report.header {
+			if reason, ok := strings.CutPrefix(line, notConsultedPrefix); ok {
+				result.Problem = "GitHub was not consulted: " + strings.TrimSuffix(reason, ".")
+				break
+			}
+		}
 	}
 	return result
 }

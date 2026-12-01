@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -168,7 +169,13 @@ type ghRepository struct {
 
 // githubRepository derives the GitHub repository from the "origin" remote of
 // the repository in dir, locally and without network access.
-func githubRepository(ctx context.Context, dir string, git gitRunner) (ghRepository, error) {
+//
+// Only a supported integrated forge host is returned: github.com, or the
+// GitHub Enterprise Server host the operator designates in gh's GH_HOST
+// environment variable, read through getenv (#243). Any other host is refused
+// here, before gh is ever invoked. GH_HOST is the operator's declaration;
+// Garage does not verify that the host is GitHub Enterprise Server.
+func githubRepository(ctx context.Context, dir string, git gitRunner, getenv func(string) string) (ghRepository, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	out, err := git(ctx, dir, "config", "--get", "remote.origin.url")
@@ -179,7 +186,50 @@ func githubRepository(ctx context.Context, dir string, git gitRunner) (ghReposit
 	if len(parts) != 3 || parts[0] == "path" || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 		return ghRepository{}, errors.New("the origin remote does not name a GitHub repository as host/owner/name")
 	}
+	if !supportedForgeHost(parts[0], getenv) {
+		return ghRepository{}, fmt.Errorf("%w: the origin host %s is not github.com or the GitHub Enterprise Server host named by GH_HOST",
+			errUnsupportedForgeHost, parts[0])
+	}
 	return ghRepository{Host: parts[0], Owner: parts[1], Name: parts[2]}, nil
+}
+
+// errUnsupportedForgeHost reports an origin host that is not a supported
+// integrated forge, refused before gh is invoked.
+var errUnsupportedForgeHost = errors.New("not a supported integrated forge")
+
+// githubDotCom is the GitHub host status always reads.
+const githubDotCom = "github.com"
+
+// supportedForgeHost reports whether host, already normalized by
+// normalizeRemoteURL, is github.com or the host named by GH_HOST.
+func supportedForgeHost(host string, getenv func(string) string) bool {
+	if host == githubDotCom {
+		return true
+	}
+	if getenv == nil {
+		return false
+	}
+	designated := normalizeGHHost(getenv("GH_HOST"))
+	return designated != "" && designated == host
+}
+
+// normalizeGHHost reduces a GH_HOST value to a lower-case host name, without
+// scheme, user information, port, or path, so that it compares with an origin
+// host normalized by normalizeRemoteURL. It returns "" when nothing usable
+// remains.
+func normalizeGHHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "//" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }
 
 // errGitHubNotConsulted reports that status could not read GitHub. The view
@@ -705,3 +755,7 @@ func oneLine(s string) string {
 	}
 	return ""
 }
+
+// notConsultedPrefix begins the status header line that gives the reason
+// GitHub was not consulted. garage web reads the same line.
+const notConsultedPrefix = "GITHUB WAS NOT CONSULTED: "
