@@ -25,6 +25,10 @@ type statusEnv struct {
 	Git      gitRunner
 	GH       ghRunner
 	Now      func() time.Time
+	// Getenv reads the environment. Status reads only GH_HOST, which
+	// designates a GitHub Enterprise Server host (#243). A nil Getenv reads
+	// nothing.
+	Getenv func(string) string
 }
 
 func defaultStatusEnv() (statusEnv, error) {
@@ -38,6 +42,7 @@ func defaultStatusEnv() (statusEnv, error) {
 		Git:      runGitNoLazyFetch,
 		GH:       runGH,
 		Now:      time.Now,
+		Getenv:   os.Getenv,
 	}, nil
 }
 
@@ -79,8 +84,14 @@ A workflow record counts only when its author's GitHub association is owner,
 member, or collaborator. Human acceptance is evidenced only by an approving
 GitHub review.
 
-If gh is missing or not authenticated, status says that GitHub was not
-consulted, reports no workflow state or eligibility, and exits with an error.`,
+Status reads only an origin on github.com, or on the GitHub Enterprise
+Server host named by gh's GH_HOST environment variable. GH_HOST is the
+operator's declaration; status does not verify the host. Any other origin
+host is refused before gh is run.
+
+If gh is missing or not authenticated, or the origin host is refused, status
+says that GitHub was not consulted, reports no workflow state or eligibility,
+and exits with an error.`,
 		Example: `  garage status 48
   garage status #33`,
 		Args: cobra.ExactArgs(1),
@@ -157,7 +168,7 @@ func statusReportFor(ctx context.Context, number int, env statusEnv) (*statusRep
 		}
 	}
 	var item *ghItem
-	ghRepo, err := githubRepository(ctx, repo.TopLevel, env.Git)
+	ghRepo, err := githubRepository(ctx, repo.TopLevel, env.Git, env.Getenv)
 	if err == nil {
 		item, err = fetchStatusItem(ctx, env.GH, ghRepo, number, newStackReadPlan(stacks, planIntegration))
 	}
@@ -199,10 +210,10 @@ func statusReportFor(ctx context.Context, number int, env statusEnv) (*statusRep
 
 	var report *statusReport
 	if err != nil {
-		report = &statusReport{header: []string{
+		report = &statusReport{header: []string{ // garage web reads the notConsultedPrefix line
 			fmt.Sprintf("Status of #%d", number),
 			"",
-			"GITHUB WAS NOT CONSULTED: " + err.Error() + ".",
+			notConsultedPrefix + err.Error() + ".",
 			"No workflow state and no eligible action are reported. GitHub records are the only",
 			"authority for them, and local history never stands in for GitHub.",
 		}}

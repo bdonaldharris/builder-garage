@@ -716,3 +716,104 @@ func TestPartialCloneReason(t *testing.T) {
 		})
 	}
 }
+
+// fixedEnv returns a Getenv that reports only the given variables.
+func fixedEnv(vars map[string]string) func(string) string {
+	return func(key string) string { return vars[key] }
+}
+
+func TestGithubRepositorySupportedForgeHosts(t *testing.T) {
+	for _, tc := range []struct {
+		name, origin, ghHost string
+		wantHost             string // "" means refused as an unsupported forge host
+	}{
+		{"github.com https", "https://github.com/o/r.git", "", "github.com"},
+		{"github.com scp-like", "git@github.com:o/r.git", "", "github.com"},
+		{"github.com upper case", "https://GitHub.com/O/R.git", "", "github.com"},
+		{"github.com with GH_HOST set elsewhere", "https://github.com/o/r.git", "ghe.example.com", "github.com"},
+		{"gitlab.com refused", "https://gitlab.com/o/r.git", "", ""},
+		{"bitbucket scp-like refused", "git@bitbucket.org:o/r.git", "", ""},
+		{"enterprise host without GH_HOST refused", "https://ghe.example.com/o/r.git", "", ""},
+		{"enterprise host with other GH_HOST refused", "https://ghe.example.com/o/r.git", "ghe.other.example", ""},
+		{"enterprise host named by GH_HOST", "https://ghe.example.com/o/r.git", "ghe.example.com", "ghe.example.com"},
+		{"GH_HOST case, scheme, port, and space ignored", "git@GHE.example.com:o/r.git", " https://ghe.EXAMPLE.com:8443/ ", "ghe.example.com"},
+		{"GH_HOST with port matches", "ssh://git@ghe.example.com:2222/o/r.git", "ghe.example.com:443", "ghe.example.com"},
+		{"blank GH_HOST", "https://ghe.example.com/o/r.git", "   ", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			git := func(context.Context, string, ...string) ([]byte, error) { return []byte(tc.origin + "\n"), nil }
+			repo, err := githubRepository(context.Background(), "unused", git, fixedEnv(map[string]string{"GH_HOST": tc.ghHost}))
+			if tc.wantHost == "" {
+				if !errors.Is(err, errUnsupportedForgeHost) {
+					t.Fatalf("githubRepository(%q) = %+v, %v; want errUnsupportedForgeHost", tc.origin, repo, err)
+				}
+				assertNotContains(t, err.Error(), "authenticat", "gh auth")
+				return
+			}
+			if err != nil || repo.Host != tc.wantHost || repo.Owner != "o" || repo.Name != "r" {
+				t.Fatalf("githubRepository(%q) = %+v, %v; want host %s, o/r", tc.origin, repo, err, tc.wantHost)
+			}
+		})
+	}
+}
+
+func TestGithubRepositoryWithoutGetenvReadsGitHubOnly(t *testing.T) {
+	gitFor := func(origin string) gitRunner {
+		return func(context.Context, string, ...string) ([]byte, error) { return []byte(origin), nil }
+	}
+	if _, err := githubRepository(context.Background(), "unused", gitFor("https://github.com/o/r.git"), nil); err != nil {
+		t.Fatalf("github.com with nil getenv: %v", err)
+	}
+	if _, err := githubRepository(context.Background(), "unused", gitFor("https://ghe.example.com/o/r.git"), nil); !errors.Is(err, errUnsupportedForgeHost) {
+		t.Fatalf("enterprise host with nil getenv: %v, want errUnsupportedForgeHost", err)
+	}
+}
+
+func TestRunStatusRefusesUnsupportedForgeHostBeforeRunningGH(t *testing.T) {
+	dir := newGitRepo(t, "https://gitlab.com/o/r.git")
+	isolateUserCache(t)
+	called := false
+	gh := func(context.Context, ...string) ([]byte, []byte, error) { called = true; return nil, nil, nil }
+	env := statusTestEnv(t, dir, gh)
+	env.Getenv = fixedEnv(nil)
+
+	var out bytes.Buffer
+	err := runStatus(context.Background(), 1, env, &out)
+	if !errors.Is(err, errGitHubNotConsulted) {
+		t.Fatalf("error = %v, want errGitHubNotConsulted", err)
+	}
+	if called {
+		t.Error("gh was run for an unsupported forge host")
+	}
+	text := out.String()
+	assertContains(t, text,
+		"GITHUB WAS NOT CONSULTED: not a supported integrated forge: the origin host gitlab.com is not github.com or the GitHub Enterprise Server host named by GH_HOST.",
+		"No workflow state and no eligible action are reported")
+	assertNotContains(t, text, "gh auth login", "not authenticated", "Gates for", "Next eligible action")
+}
+
+func TestRunStatusReadsTheEnterpriseHostNamedByGHHost(t *testing.T) {
+	dir := newGitRepo(t, "git@ghe.example.com:o/r.git")
+	isolateUserCache(t)
+	var hostname string
+	gh := func(_ context.Context, args ...string) ([]byte, []byte, error) {
+		for i, a := range args {
+			if a == "--hostname" && i+1 < len(args) {
+				hostname = args[i+1]
+			}
+		}
+		return nil, nil, exec.ErrNotFound
+	}
+	env := statusTestEnv(t, dir, gh)
+	env.Getenv = fixedEnv(map[string]string{"GH_HOST": "ghe.example.com"})
+
+	var out bytes.Buffer
+	err := runStatus(context.Background(), 1, env, &out)
+	if !errors.Is(err, errGitHubNotConsulted) {
+		t.Fatalf("error = %v, want errGitHubNotConsulted from the stubbed gh", err)
+	}
+	if hostname != "ghe.example.com" {
+		t.Fatalf("gh --hostname = %q, want ghe.example.com", hostname)
+	}
+	assertContains(t, out.String(), "GITHUB WAS NOT CONSULTED: the gh command is not installed.")
+}

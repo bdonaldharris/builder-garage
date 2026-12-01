@@ -286,3 +286,23 @@ func TestWebPagePreservesActivityFocusAndReadingPositionOnRedraw(t *testing.T) {
 		}
 	}
 }
+
+func TestWebStatusSummaryReportsUnsupportedForgeHost(t *testing.T) {
+	project := newGitRepo(t, "https://gitlab.com/o/r.git")
+	isolateUserCache(t)
+	called := false
+	status := statusTestEnv(t, project, func(context.Context, ...string) ([]byte, []byte, error) { called = true; return nil, nil, nil })
+	status.Getenv = fixedEnv(nil)
+	s := webServer{projectDir: project, env: webEnv{Status: status}}
+
+	got := s.statusSummary(context.Background(), 1)
+	if called {
+		t.Error("gh was run for an unsupported forge host")
+	}
+	text := got.Problem + " " + got.Title
+	for _, d := range got.Details {
+		text += " " + d.Text
+	}
+	assertContains(t, text, "the origin host gitlab.com is not github.com or the GitHub Enterprise Server host named by GH_HOST")
+	assertNotContains(t, text, "gh auth login", "not authenticated")
+}

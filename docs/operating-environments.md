@@ -1,6 +1,6 @@
 # Operating Environments
 
-**Status:** Canonical. Documented under [#242](https://github.com/bdonaldharris/builder-garage/issues/242), following the [#219 discovery report](https://github.com/bdonaldharris/builder-garage/issues/219#issuecomment-7312195645) and the [#242 decision](https://github.com/bdonaldharris/builder-garage/issues/242#issuecomment-7312474817), which accepts this page's support position as product intent. It describes Builder Garage as of `staging` at `23f1f30afc68b93fcd34136668ee048c61c59a92`.
+**Status:** Canonical. Documented under [#242](https://github.com/bdonaldharris/builder-garage/issues/242), following the [#219 discovery report](https://github.com/bdonaldharris/builder-garage/issues/219#issuecomment-7312195645) and the [#242 decision](https://github.com/bdonaldharris/builder-garage/issues/242#issuecomment-7312474817), which accepts this page's support position as product intent. It describes Builder Garage as of `staging` at `23f1f30afc68b93fcd34136668ee048c61c59a92`. The `garage status` and `garage web` rows were updated for [#243](https://github.com/bdonaldharris/builder-garage/issues/243).
 
 Builder Garage is built around Git projects hosted on GitHub. This page says what works, and what doesn't, in four operating environments. It describes support under the current [responsibility floor](responsibility-floor.md). Reduced capability in an environment is never equivalent engineering assurance.
 
@@ -70,8 +70,8 @@ These need no GitHub record:
 | `garage init`, `garage config` | Works | Works | Works | Works |
 | `garage skills install`, `verify` | Works | Works | Works | Works |
 | `garage record`, `garage history` | Works | Works | Works | Refuses: not inside a Git repository. `garage history list --all-local` still lists every local history file. |
-| `garage status` | Works, with `gh` installed and authenticated | Unavailable. It reports that GitHub was not consulted. For an origin of the form `host/owner/name`, `garage status` passes the request to `gh` for that host. When `gh` is not authenticated there, the reason it gives is `gh` authentication, not the unsupported host. | Unavailable: the repository has no origin remote | Unavailable: not inside a Git repository |
-| `garage web` | Works | Its local-history view works. Its status view is unavailable, as for `garage status`. | Its local-history view works. Its status view is unavailable. | It starts, but both views report that the project is not inside a Git repository |
+| `garage status` | Works, with `gh` installed and authenticated. A GitHub Enterprise Server origin is read only when `gh`'s `GH_HOST` names its host. Builder Garage does not verify that the host is GitHub Enterprise Server. | Unavailable. It refuses the origin host before running `gh`, names the host, and reports that GitHub was not consulted. | Unavailable: the repository has no origin remote | Unavailable: not inside a Git repository |
+| `garage web` | Works | Its local-history view works. Its status view is unavailable, and gives the same reason as `garage status`. | Its local-history view works. Its status view is unavailable. | It starts, but both views report that the project is not inside a Git repository |
 | `garage update check` | Works | Works | Works | Works |
 
 ## Local history across environment changes
