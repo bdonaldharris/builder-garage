@@ -26,7 +26,7 @@ Builder Garage keeps no project spec of its own yet. That is deferred under the 
 
 Builder Garage's configured choices are recorded in [`.garage/config.yaml`](../.garage/config.yaml), which is their sole canonical source ([Project configuration](configuration.md)). Run `garage config validate` to see each configured value, and the default that applies where none is configured. This profile explains those choices; it does not restate or redefine them.
 
-The file was generated, not hand-authored, by running this noninteractive command from the repository root ([#35 decision](https://github.com/bdonaldharris/builder-garage/issues/35#issuecomment-6842152164), item 5):
+The file was first generated, not hand-authored, by a noninteractive `garage init` run from the repository root ([#35 decision](https://github.com/bdonaldharris/builder-garage/issues/35#issuecomment-6842152164), item 5). It is maintained with Garage's own tools: `garage init`, `garage config`, and the `garage web` Configuration view, never by hand. CI checks only that it is valid ([#260 decision](https://github.com/bdonaldharris/builder-garage/issues/260#issuecomment-7324884617)). The command below generated the configuration as it stood when that decision was made. It is kept as an example of a noninteractive setup and is not updated when the file changes. Run `garage config show` or `garage config validate` for the current values.
 
 ```sh
 garage init \
@@ -47,8 +47,6 @@ garage init \
   --skill-target codex@0.137.0@2026-11-12 \
   --skill-target copilot-cli@1.0.93-1@2026-11-12
 ```
-
-The cutover to `staging` ([#140](https://github.com/bdonaldharris/builder-garage/issues/140)) changed `--integration-branch` from `main` to `staging`, and added `--release-branch main`. The file was updated in place with `garage config set`, and the command above still generates it exactly. The Cursor skill target was later removed through the `garage web` Configuration view ([#257 decision](https://github.com/bdonaldharris/builder-garage/issues/257#issuecomment-7324050364)), and its `--skill-target` was removed from the command to match.
 
 The canonical skills read these values from the configuration, at the extension points they cite ([How the skills read the configuration](configuration.md#how-the-skills-read-the-configuration)). An agent needs a `garage` binary built from this repository on its `PATH` to resolve them; [`install.sh`](../README.md#install-from-source) builds and installs one. The table explains what each configured choice means for Builder Garage.
 
