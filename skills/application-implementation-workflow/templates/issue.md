@@ -33,6 +33,10 @@ authoring record described in the skill's "Issue authoring" section.
 
 <Issues or decisions this depends on, or "None".>
 
+## Documentation impact (optional)
+
+<Existing documentation this change is expected to affect, new documentation it may warrant, and whether each update is within this issue's scope or needs separate follow-up.>
+
 ## Suggested labels and type (optional)
 
 <Labels that exist in the repository, and the kind of issue: change, defect, discovery, or follow-up.>

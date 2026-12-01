@@ -63,6 +63,13 @@ body:
       description: What is deliberately out of scope?
     validations:
       required: false
+  - type: textarea
+    id: documentation-impact
+    attributes:
+      label: Documentation impact
+      description: Optional. Existing documentation this change is expected to affect, new documentation it may warrant, and whether each update is within this change's scope or needs separate follow-up. Naming documentation here does not by itself put its update in scope.
+    validations:
+      required: false
   - type: dropdown
     id: discovery
     attributes:
