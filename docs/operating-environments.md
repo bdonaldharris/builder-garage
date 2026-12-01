@@ -1,6 +1,6 @@
 # Operating Environments
 
-**Status:** Canonical. Documented under [#242](https://github.com/bdonaldharris/builder-garage/issues/242), following the [#219 discovery report](https://github.com/bdonaldharris/builder-garage/issues/219#issuecomment-7312195645) and the [#242 decision](https://github.com/bdonaldharris/builder-garage/issues/242#issuecomment-7312474817), which accepts this page's support position as product intent. It describes Builder Garage as of `staging` at `23f1f30afc68b93fcd34136668ee048c61c59a92`. The `garage status` and `garage web` rows were updated for [#243](https://github.com/bdonaldharris/builder-garage/issues/243).
+**Status:** Canonical. Documented under [#242](https://github.com/bdonaldharris/builder-garage/issues/242), following the [#219 discovery report](https://github.com/bdonaldharris/builder-garage/issues/219#issuecomment-7312195645) and the [#242 decision](https://github.com/bdonaldharris/builder-garage/issues/242#issuecomment-7312474817), which accepts this page's support position as product intent. It describes Builder Garage as of `staging` at `23f1f30afc68b93fcd34136668ee048c61c59a92`. Later updates: the `garage status` and `garage web` rows for [#243](https://github.com/bdonaldharris/builder-garage/issues/243), and "The controlling rule" and "Local history across environment changes" for [#249](https://github.com/bdonaldharris/builder-garage/issues/249).
 
 Builder Garage is built around Git projects hosted on GitHub. This page says what works, and what doesn't, in four operating environments. It describes support under the current [responsibility floor](responsibility-floor.md). Reduced capability in an environment is never equivalent engineering assurance.
 
@@ -28,7 +28,15 @@ So every workflow that must write a record needs a governing GitHub issue, and f
 - pull-request review and finalization (`integration-pr-review`);
 - issue authoring (`issue-authoring-workflow`, and the authoring sections of the other skills).
 
-Outside a GitHub-integrated project, each of these stops with its defined stop, such as `MATERIAL BLOCKER`, when it can't write and verify its record. The investigation, change, or review an agent did before that point is not a Builder Garage record.
+Each of these first checks that the GitHub issue or pull request it must write to exists and can be read. Outside a GitHub-integrated project that check fails, so the workflow stops with its own defined stop, such as `MATERIAL BLOCKER`, before substantive work.
+
+- Readiness checks only when its report will be recorded.
+- Issue authoring checks that its sources can be read on GitHub and that its target is a GitHub repository.
+- Independent review's check is its existing prerequisite: the Agent #1 record it reviews must already be on the governing issue or pull request.
+- Pull-request review checks the governing issue, and the pull request once it exists. A pull request that doesn't exist yet is not a missing location, because opening it is that skill's work.
+- The authoring sections of the other skills author only after their own skill's record is written.
+
+Work that has no written and verified GitHub record is not a Builder Garage record.
 
 [Developer-local history](../README.md#local-workflow-history) (`garage record`, `garage history`) is a private annotation, never evidence, in every environment.
 
@@ -76,7 +84,14 @@ These need no GitHub record:
 
 ## Local history across environment changes
 
-Local history is keyed to the repository's identity: its normalized `origin` URL, or its Git directory when there is no `origin`. Adding a remote, changing the `origin` URL, or moving to another forge therefore starts a new local history file. Earlier events stay in their own file, which `garage history list --all-local` lists. Histories are never merged. A project with no source control records no local history.
+Local history is keyed to the repository's identity: the normalized URL of its `origin` remote. When there is no `origin`, the key is its Git common directory, which every worktree of one clone shares. Other remotes are never read.
+
+The project therefore switches to a different local history file when:
+
+- `origin` is added or removed. Removing it returns to the file keyed by the Git common directory;
+- `origin` changes to a URL that normalizes differently, such as on a move to another forge.
+
+Adding another remote, or changing `origin` between equivalent forms of the same URL, such as HTTPS and SSH, keeps the same file. Earlier events stay in their own file, which `garage history list --all-local` lists. Histories are never merged. A project with no source control records no local history.
 
 None of this affects GitHub records, which are the only workflow evidence.
 
