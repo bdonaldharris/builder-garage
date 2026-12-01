@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,8 +12,9 @@ import (
 )
 
 // The local interface changes the configuration only as "garage config"
-// does: each save is one configuration command, built by buildConfigChange,
-// previewed by planConfigChange, and written by confirmConfigChange.
+// does: each save is a list of configuration commands, each built by
+// buildConfigChange, previewed together by planConfigChange, and written by
+// confirmConfigChange.
 
 // webConfigSaveNote states what a save does and does not do.
 const webConfigSaveNote = "Saving changes only " + garageDirName + "/" + configFileName +
@@ -23,21 +25,49 @@ const webConfigSaveNote = "Saving changes only " + garageDirName + "/" + configF
 const webConfigBodyLimit = 64 << 10
 
 type webConfigView struct {
-	Problem  string             `json:"problem,omitempty"`
-	Editable bool               `json:"editable"`
-	Note     string             `json:"note"`
-	Settings []webConfigSetting `json:"settings"`
+	Problem    string              `json:"problem,omitempty"`
+	Editable   bool                `json:"editable"`
+	Note       string              `json:"note"`
+	Categories []webConfigCategory `json:"categories"`
+	// Manuals and Harnesses are what this Garage can adopt and install for.
+	Manuals   []webConfigChoice `json:"manuals"`
+	Harnesses []webConfigChoice `json:"harnesses"`
+	// Branches are suggestions for the branch settings; any valid name may
+	// be entered.
+	Branches []string `json:"branches"`
+}
+
+type webConfigCategory struct {
+	ID          string             `json:"id"`
+	Title       string             `json:"title"`
+	Heading     string             `json:"heading"`
+	Description string             `json:"description"`
+	Settings    []webConfigSetting `json:"settings"`
+}
+
+type webConfigChoice struct {
+	Value       string `json:"value"`
+	Label       string `json:"label"`
+	Version     string `json:"version,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 type webConfigSetting struct {
-	Label      string            `json:"label"`
-	Summary    string            `json:"summary,omitempty"`
-	ReviewNote string            `json:"reviewNote,omitempty"`
-	Options    []webConfigOption `json:"options"`
+	ID          string            `json:"id"`
+	Label       string            `json:"label"`
+	Description string            `json:"description"`
+	Summary     string            `json:"summary,omitempty"`
+	ReviewNote  string            `json:"reviewNote,omitempty"`
+	Configured  bool              `json:"configured"`
+	Options     []webConfigOption `json:"options"`
 }
 
 type webConfigOption struct {
-	Name     string   `json:"name"`
+	Name string `json:"name"`
+	// Order is the option's position in the registry. A consolidated change
+	// applies its commands in this order, as the CLI's companion settings
+	// expect.
+	Order    int      `json:"order"`
 	Kind     string   `json:"kind"`
 	Format   string   `json:"format"`
 	About    string   `json:"about"`
@@ -98,10 +128,65 @@ func webReviewNote(path []string) string {
 	return ""
 }
 
+// webCategories place every option of the registry in one category of the
+// Configuration view, in display order. An entry is a setting's path, or
+// path#option for one option of a setting shown on its own. A test checks
+// that each option appears exactly once.
+var webCategories = []struct {
+	id, title, heading, description string
+	settings                        []string
+}{
+	{"workflow", "Workflow", "Workflow settings", "Configure the engineering workflow for this project.", []string{
+		"project.integration_branch", "project.release_branch", "project.discovery", "project.small_corrections"}},
+	{"authorities", "Human authorities", "Human authorities", "Who holds each human responsibility in the workflow.", []string{
+		"project.authorities.workflow_owner", "project.authorities.change_acceptor",
+		"project.authorities.product_intent_acceptor", "project.authorities.small_correction_classifier"}},
+	{"manuals", "Manuals", "Manuals", "Guidance manuals this project adopts. Each is delivered to agents as a skill.", []string{
+		"project.guidance#manual"}},
+	{"harnesses", "Harnesses", "Harnesses", "Agent tools whose skills Garage installs and verifies.", []string{
+		"tooling.skill_targets"}},
+	{"stacks", "Stacked PRs", "Stacked pull requests", "Stacked pull-request initiatives, their state, and who may write their registries.", []string{
+		"project.stacks"}},
+	{"advanced", "Advanced", "Advanced settings", "Additional reviews, release conditions, and other workflow options.", []string{
+		"project.pr_review_triggers", "project.automated_reviewer", "project.release_conditions",
+		"project.suggestions_backlog", "project.user_facing_inspection", "project.guidance#conditional-guidance"}},
+}
+
+// webSettingLabels rename a setting where the Configuration view uses the
+// approved design's wording.
+var webSettingLabels = map[string]string{
+	"project.release_branch":                "Hotfix destination",
+	"project.discovery":                     "Discovery policy",
+	"project.guidance#manual":               "Adopted manuals",
+	"project.guidance#conditional-guidance": "Conditional guidance (retired)",
+	"tooling.skill_targets":                 "Agent tools",
+}
+
+// sentence makes a registry description a sentence.
+func sentence(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:] + "."
+}
+
 // configView describes every setting with its current value, in the terms
-// "garage config" uses.
-func (s *webServer) configView() webConfigView {
-	view := webConfigView{Note: webConfigSaveNote, Settings: []webConfigSetting{}}
+// "garage config" uses, grouped as the Configuration view shows them.
+func (s *webServer) configView(ctx context.Context) webConfigView {
+	view := webConfigView{Note: webConfigSaveNote, Categories: []webConfigCategory{},
+		Manuals: []webConfigChoice{}, Harnesses: []webConfigChoice{}, Branches: s.branchSuggestions(ctx)}
+	if catalog, err := embeddedManualCatalog(); err == nil {
+		for _, m := range catalog {
+			view.Manuals = append(view.Manuals, webConfigChoice{Value: m.Name, Label: m.Name, Version: m.Version, Description: m.Description})
+		}
+	}
+	for _, h := range supportedHarnesses {
+		label := harnessNames[h]
+		if label == "" {
+			label = h
+		}
+		view.Harnesses = append(view.Harnesses, webConfigChoice{Value: h, Label: label, Description: supportedSkillTargets[h].Default})
+	}
 	cfg, decoded, err := readConfigForCommand(s.projectDir)
 	if err != nil {
 		view.Problem = err.Error()
@@ -119,33 +204,99 @@ func (s *webServer) configView() webConfigView {
 	for companion, owner := range setCompanions {
 		owners[owner] = append(owners[owner], companion)
 	}
-	for _, setting := range configSettings {
-		ws := webConfigSetting{Label: setting.label, Summary: summaries[setting.options[0].name], ReviewNote: webReviewNote(setting.path)}
-		for _, o := range setting.options {
-			wo := webConfigOption{
-				Name: o.name, Kind: webOptionKinds[o.kind], Format: o.format, About: o.about,
-				Default: o.def, Required: o.required, Values: o.get(&cfg),
-				Choices: webOptionChoices(o), Verbs: webOptionVerbs(o), CompanionOf: setCompanions[o.name],
+	order := map[string]int{}
+	for i, o := range allOptions() {
+		order[o.name] = i
+	}
+	for _, category := range webCategories {
+		wc := webConfigCategory{ID: category.id, Title: category.title, Heading: category.heading, Description: category.description}
+		for _, entry := range category.settings {
+			path, only, _ := strings.Cut(entry, "#")
+			setting := settingByPath(strings.Split(path, "."))
+			label := webSettingLabels[entry]
+			if label == "" {
+				label = setting.label
 			}
-			if wo.Values == nil {
-				wo.Values = []string{}
+			ws := webConfigSetting{
+				ID: entry, Label: label, Description: sentence(setting.options[0].about),
+				Summary: summaries[setting.options[0].name], ReviewNote: webReviewNote(setting.path),
+				Configured: setting.get(&cfg) != nil,
 			}
-			if o.keys != nil {
-				wo.Keys = o.keys(&cfg)
+			if only != "" {
+				// The summary describes the whole setting, so it is kept
+				// only with the setting's own first option.
+				if only != setting.options[0].name {
+					ws.Summary = ""
+				}
+				setting.options = slices.DeleteFunc(slices.Clone(setting.options), func(o configOption) bool { return o.name != only })
+				ws.Description = sentence(setting.options[0].about)
+				ws.Configured = len(setting.options[0].get(&cfg)) > 0
 			}
-			companions := owners[o.name]
-			sort.Strings(companions)
-			for _, name := range companions {
-				c, _ := optionByName(name)
-				wo.Companions = append(wo.Companions, webConfigCompanion{
-					Name: c.name, Kind: webOptionKinds[c.kind], Format: c.format, About: c.about, Choices: webOptionChoices(c),
-				})
-			}
-			ws.Options = append(ws.Options, wo)
+			ws.Options = webSettingOptions(setting, &cfg, owners, order)
+			wc.Settings = append(wc.Settings, ws)
 		}
-		view.Settings = append(view.Settings, ws)
+		view.Categories = append(view.Categories, wc)
 	}
 	return view
+}
+
+// webSettingOptions describes a setting's command-line options.
+func webSettingOptions(setting configSetting, cfg *projectConfig, owners map[string][]string, order map[string]int) []webConfigOption {
+	var options []webConfigOption
+	for _, o := range setting.options {
+		wo := webConfigOption{
+			Name: o.name, Order: order[o.name], Kind: webOptionKinds[o.kind], Format: o.format, About: o.about,
+			Default: o.def, Required: o.required, Values: o.get(cfg),
+			Choices: webOptionChoices(o), Verbs: webOptionVerbs(o), CompanionOf: setCompanions[o.name],
+		}
+		if wo.Values == nil {
+			wo.Values = []string{}
+		}
+		if o.keys != nil {
+			wo.Keys = o.keys(cfg)
+		}
+		companions := slices.Clone(owners[o.name])
+		sort.Strings(companions)
+		for _, name := range companions {
+			c, _ := optionByName(name)
+			wo.Companions = append(wo.Companions, webConfigCompanion{
+				Name: c.name, Kind: webOptionKinds[c.kind], Format: c.format, About: c.about, Choices: webOptionChoices(c),
+			})
+		}
+		options = append(options, wo)
+	}
+	return options
+}
+
+// branchSuggestions lists the project's local and remote-tracking branch
+// names, without remote prefixes, read from local Git only. Without Git or a
+// repository there are none, and branch settings remain free text.
+func (s *webServer) branchSuggestions(ctx context.Context) []string {
+	branches := []string{}
+	git := s.env.History.Git
+	if git == nil {
+		return branches
+	}
+	out, err := git(ctx, s.projectDir, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes")
+	if err != nil {
+		return branches
+	}
+	seen := map[string]bool{}
+	for _, ref := range strings.Split(string(out), "\n") {
+		var name string
+		if local, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+			name = local
+		} else if remote, ok := strings.CutPrefix(ref, "refs/remotes/"); ok {
+			_, name, _ = strings.Cut(remote, "/")
+		}
+		if name == "" || name == "HEAD" || seen[name] || checkBranchName(name) != nil {
+			continue
+		}
+		seen[name] = true
+		branches = append(branches, name)
+	}
+	sort.Strings(branches)
+	return branches
 }
 
 func (s *webServer) config(w http.ResponseWriter, r *http.Request) {
@@ -153,14 +304,15 @@ func (s *webServer) config(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	writeWebJSON(w, http.StatusOK, s.configView())
+	writeWebJSON(w, http.StatusOK, s.configView(r.Context()))
 }
 
-// webConfigChange is a change request: one configuration command, and for a
-// save, the token of the preview that was confirmed.
+// webConfigChange is a consolidated change request: configuration commands
+// applied in order, and for a save, the token of the preview that was
+// confirmed.
 type webConfigChange struct {
-	configRequest
-	Token string `json:"token,omitempty"`
+	Changes []configRequest `json:"changes"`
+	Token   string          `json:"token,omitempty"`
 }
 
 type webConfigResult struct {
@@ -236,7 +388,7 @@ func readWebConfigChange(w http.ResponseWriter, r *http.Request) (webConfigChang
 		}
 		return req, configChange{}, false
 	}
-	change, err := buildConfigChange(req.configRequest)
+	change, err := buildConfigChanges(req.Changes)
 	if err != nil {
 		writeWebJSON(w, http.StatusUnprocessableEntity, webConfigResult{Error: err.Error()})
 		return req, configChange{}, false
