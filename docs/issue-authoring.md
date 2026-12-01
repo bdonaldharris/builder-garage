@@ -65,6 +65,6 @@ The record identifies how an issue came to be. It authorizes nothing. `garage st
 The fallback asks for:
 
 - **Required:** the problem or outcome, the intended result, the acceptance criteria, the boundaries, the decision status with a link, evidence links, and dependencies.
-- **Optional:** suggested labels and type.
+- **Optional:** documentation impact, and suggested labels and type.
 
 The authoring record follows those fields. The template is byte-identical in each authoring skill.

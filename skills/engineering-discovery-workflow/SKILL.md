@@ -222,6 +222,8 @@ Record dependencies or risks that materially affect future implementation, such 
 - duplicated or conflicting existing implementations;
 - known architectural constraints.
 
+When documentation impact emerges from the investigation, report it as a finding or risk: existing documentation that a likely change would affect or that already disagrees with the system, new documentation that may be warranted, and documentation discrepancies or unresolved questions. Report only what the investigation surfaces. It is not a mandatory report section, and discovery is not a documentation audit.
+
 This is not permission to redesign the system during discovery.
 
 ---
