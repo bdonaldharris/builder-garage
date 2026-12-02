@@ -76,11 +76,42 @@ GitHub does not allow the author of a pull request to submit an approving review
 
 - Independent engineering review remains mandatory. This section does not change when it is required, who may perform it, or where it is recorded.
 - Maintainer acceptance remains a separate decision. Independent engineering approval does not imply it.
-- After independent engineering approval, the lead maintainer may record explicit project acceptance in a comment on the pull request.
+- After independent engineering approval, the lead maintainer records explicit project acceptance in a structured maintainer-acceptance comment on the pull request, described below.
 - That comment is documented project acceptance. It is not a GitHub approving review, and it does not satisfy a branch protection rule or ruleset that requires an approving review.
 - The repository's rules must therefore permit this workflow, and must do so without weakening independent engineering verification. See [docs/repository-configuration.md](docs/repository-configuration.md#sole-maintainer).
 
-This applies only to pull requests authored by the sole maintainer. Pull requests from other contributors receive the maintainer's approving review as usual.
+This applies only to pull requests authored by the sole maintainer. Pull requests from other contributors receive the maintainer's approving review as usual. An approving GitHub review remains the standard record of acceptance whenever one can be given.
+
+#### The maintainer-acceptance comment
+
+The comment is a top-level comment in the pull request's conversation, not a review and not a comment on an issue. Its first line is exactly:
+
+```text
+[MAINTAINER — ACCEPTANCE]
+```
+
+A fenced YAML block follows, with exactly these fields:
+
+```yaml
+garage_acceptance: 1
+pull_request: <the pull request number>
+head: <the full SHA of the accepted commit>
+accepted_by: <the accepting maintainer's GitHub login>
+acceptance: accepted
+recorded_by: human      # human | agent_on_behalf
+```
+
+- **Identity.** `accepted_by` is the pull request author's login, and the comment is posted from that same authenticated account.
+- **Head.** The comment accepts the commit it names. After a new commit is pushed, the acceptance applies to the earlier commit only, and acceptance of the new head is recorded again.
+- **Agent-assisted recording.** An agent may post the comment on the maintainer's behalf only after the maintainer explicitly accepts the identified pull request and commit. It sets `recorded_by: agent_on_behalf`, and the comment states, after the block, that it was posted on the maintainer's behalf following their authorization. An agent never determines, infers, or grants acceptance itself.
+- **Earlier comments.** Acceptance recorded as a free-text comment before this format was defined remains valid under the procedure in effect when it was recorded. It is not reinterpreted or invalidated.
+
+`garage status` reports a well-formed comment as evidence of human acceptance when the GitHub data shows the following:
+- it names the pull request;
+- its author's association counts (owner, member, or collaborator);
+- its posting account, `accepted_by`, and the pull request author are one login.
+
+It labels the posting identity as checked, and the authorization behind an agent-posted comment as asserted. It flags a comment edited after posting. It reports why a malformed or mismatched comment is not evidence. Status does not establish that the author is the only maintainer, that they hold change-acceptor authority, or that an agent was authorized. It reports evidence, not compliance. These rules are the [#262 decisions](https://github.com/bdonaldharris/builder-garage/issues/262#issuecomment-7330022408).
 
 Once additional authorized maintainers are available, a maintainer-authored pull request receives approval from another maintainer under the normal process.
 
