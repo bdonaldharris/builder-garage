@@ -56,6 +56,7 @@ const statusQuery = `query($owner: String!, $name: String!, $number: Int!, $incl
       }
       ... on PullRequest {
         number title url state body merged mergedAt baseRefName baseRefOid headRefName headRefOid
+        author { login __typename }
         headRepository { nameWithOwner } baseRepository { nameWithOwner }
         mergeCommit { oid }
         comments(last: 100) { totalCount pageInfo { hasPreviousPage } nodes { ...WorkflowComment } }
@@ -368,6 +369,8 @@ type ghItem struct {
 	} `json:"timelineItems"`
 
 	// Pull request only.
+	// Author is the pull request's author; nil for a deleted account.
+	Author      *ghActor   `json:"author"`
 	Body        string     `json:"body"`
 	Merged      bool       `json:"merged"`
 	MergedAt    *time.Time `json:"mergedAt"`

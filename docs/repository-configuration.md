@@ -67,7 +67,7 @@ Whether to enable Dependabot security updates is an open decision; see [Dependab
 
 GitHub does not allow the author of a pull request to approve it. While the lead maintainer is the only maintainer, a ruleset that requires one approving review, with no exception, would block every pull request the lead maintainer authors.
 
-[GOVERNANCE.md](../GOVERNANCE.md#pull-requests-authored-by-a-sole-maintainer) defines how those pull requests proceed: independent engineering approval remains mandatory, and the lead maintainer may then record explicit project acceptance in a comment on the pull request. That comment is documented project acceptance. It is not a GitHub approving review, and it does not satisfy a branch protection rule or ruleset that requires one. The repository's rules must therefore permit this workflow.
+[GOVERNANCE.md](../GOVERNANCE.md#pull-requests-authored-by-a-sole-maintainer) defines how those pull requests proceed: independent engineering approval remains mandatory, and the lead maintainer then records explicit project acceptance in a structured [maintainer-acceptance comment](../GOVERNANCE.md#the-maintainer-acceptance-comment) on the pull request. That comment is documented project acceptance. It is not a GitHub approving review, and it does not satisfy a branch protection rule or ruleset that requires one. The repository's rules must therefore permit this workflow.
 
 Two configurations permit it:
 

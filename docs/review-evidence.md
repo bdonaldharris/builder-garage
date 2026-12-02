@@ -217,6 +217,8 @@ The [artifact-equivalence record](../skills/integration-pr-review/SKILL.md#artif
 | Working-tree artifact (`stage: working-tree`), whether recorded on the issue or on the PR | **Checkable only by a holder of the working tree** at the time, such as Agent #2 recomputing it during review. Later it is **checked transitively**: the changeset of the pushed head whose equivalence record links the approval must equal it. | Compare with the equivalence record and the head |
 | `matches_responds_to` | **Checked** by comparing the two records' changesets | Compare values; do not trust the boolean |
 | CI results, maintainer approving review | **Checked** from GitHub | Read from the API |
+| A [maintainer-acceptance comment](../GOVERNANCE.md#the-maintainer-acceptance-comment): its form, its pull request, its author's association, and that its posting account, `accepted_by`, and the pull request author are one login | **Checked** from GitHub | Parse the block and compare logins |
+| The authorization behind an agent-posted maintainer-acceptance comment (`recorded_by: agent_on_behalf`), sole-maintainer status, and change-acceptor authority | **Asserted. Never certified.** | Report as asserted |
 | Role (Agent #1 or Agent #2) | **Asserted.** The marker is self-declared, and the author account may be shared. | Report as asserted |
 | Separate execution context | **Asserted. Never certified.** | Report as asserted; never as verified |
 | The three answers, verdict, and depth of inspection | **Asserted** judgment. A verifier confirms only that they are present. | Report as recorded, not as verified |

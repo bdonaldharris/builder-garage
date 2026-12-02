@@ -938,7 +938,7 @@ The PR is ready to merge when:
 - `Environment / Deployment Requirements` has been explicitly surfaced, including `None` when no non-code actions are required;
 - required CI/checks are acceptable;
 - every configured release condition (E6) that applies has its required evidence on the PR or governing issue. A condition adds evidence; it never removes a gate;
-- approval by the configured change acceptor (E8), a human, is present. Agent #2's review and this human acceptance are distinct gates, and neither substitutes for the other (F11);
+- approval by the configured change acceptor (E8), a human, is present, as described under [Recording human acceptance](#recording-human-acceptance). Agent #2's review and this human acceptance are distinct gates, and neither substitutes for the other (F11);
 - no agent, Agent #2 included, has stood in for the product-intent acceptor. Product intent is accepted only by the configured product-intent acceptor (E8), a human, who also evaluates the user-facing inspection trigger (E9) (F12).
 
 Return:
@@ -954,6 +954,30 @@ Yes -> No -> Yes
 ```
 
 Suggestions do not prevent merge.
+
+## Recording human acceptance
+
+The change acceptor's approval is normally an approving GitHub review on the PR. Use it whenever one can be given.
+
+GitHub does not let a PR's author approve their own PR. For that sole-maintainer exception only, the accepting maintainer records acceptance in a structured maintainer-acceptance comment. It is a top-level comment in the PR conversation, not a review. Its first line is exactly `[MAINTAINER — ACCEPTANCE]`, and a fenced YAML block follows:
+
+```yaml
+garage_acceptance: 1
+pull_request: <the PR number>
+head: <the full SHA of the accepted commit>
+accepted_by: <the accepting maintainer's GitHub login>
+acceptance: accepted
+recorded_by: human      # human | agent_on_behalf
+```
+
+- `accepted_by`, the account that posts the comment, and the PR author are one login.
+- The comment accepts only the commit it names. After a new head is pushed, acceptance of that head is recorded again.
+- Agent #1 may post the comment on the maintainer's behalf only after the maintainer explicitly accepts the identified PR and commit in the current task. Agent #1 then sets `recorded_by: agent_on_behalf`, and states after the block that the comment was posted on the maintainer's behalf following their authorization.
+- No agent ever determines, infers, or grants human acceptance. Silence, a passing review, or green checks are not acceptance.
+- The comment is not a GitHub approving review, and it satisfies no branch-protection approval requirement.
+- Earlier free-text acceptance comments are not reinterpreted. They remain valid under the procedure in effect when they were recorded.
+
+`garage status` reports a well-formed comment as evidence of acceptance. It checks the comment's form, its PR, its author's association, and the single login, and it labels an agent's authorization as asserted. It does not establish sole-maintainer status or change-acceptor authority, and it reports evidence, not compliance.
 
 ---
 

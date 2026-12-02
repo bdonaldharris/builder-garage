@@ -870,8 +870,13 @@ func evaluateChecks(g *statusSection, it *ghItem, head string) bool {
 	return rollup.State == "SUCCESS"
 }
 
-// evaluateHumanAcceptance reports the change acceptor's approval. Only an
-// approving GitHub review is evidence of it (#40 decision, item 4).
+// evaluateHumanAcceptance reports the change acceptor's approval. An
+// approving GitHub review is evidence of it (#40 decision, item 4), and so,
+// for the sole-maintainer exception, is a valid structured
+// maintainer-acceptance record in the pull request's conversation (#262
+// decisions D1–D4). A record for an earlier commit is reported as acceptance
+// of that commit only. Earlier unstructured acceptance comments are not
+// recognized, and nothing here judges historical compliance (D2).
 func evaluateHumanAcceptance(g *statusSection, in statusInputs, it *ghItem, head string) bool {
 	acceptor := "the change acceptor"
 	if in.Config != nil {
@@ -892,10 +897,49 @@ func evaluateHumanAcceptance(g *statusSection, in statusInputs, it *ghItem, head
 			g.add(labelChecked, "approving GitHub review by %s on %s: %s", rv.Author.Login, on, rv.URL)
 		}
 	}
+	if evaluateMaintainerAcceptance(g, it, head) {
+		found = true
+	}
 	if !found {
-		g.add(labelChecked, "human acceptance by %s: NOT EVIDENCED (no approving GitHub review; this reports evidence, not compliance)", acceptor)
+		g.add(labelChecked, "human acceptance by %s: NOT EVIDENCED (no approving GitHub review, and no valid maintainer-acceptance record for the head; this reports evidence, not compliance)", acceptor)
 	}
 	return found
+}
+
+// evaluateMaintainerAcceptance reports each structured maintainer-acceptance
+// record in the pull request's conversation and whether a valid one accepts
+// head. The posting identity is checked; the human authorization behind an
+// agent-posted record is asserted (D3).
+func evaluateMaintainerAcceptance(g *statusSection, it *ghItem, head string) bool {
+	prAuthor := ""
+	if it.Author != nil {
+		prAuthor = it.Author.Login
+	}
+	accepted := false
+	for _, rec := range parseAcceptanceRecords(it.Comments.Nodes) {
+		if problem := rec.validate(it.Number, prAuthor); problem != "" {
+			g.add(labelChecked, "maintainer-acceptance record NOT EVIDENCE: %s: %s", problem, rec.Comment.URL)
+			continue
+		}
+		b := rec.Block
+		on := "the head"
+		if b.Head == head {
+			accepted = true
+		} else {
+			on = "earlier commit " + shortSHA(b.Head) + ", not the head"
+		}
+		g.add(labelChecked, "maintainer-acceptance record accepting %s, posted by the pull request author %s as accepted_by: %s", on, rec.Comment.Author.Login, rec.Comment.URL)
+		if rec.Comment.LastEditedAt != nil {
+			g.add(labelChecked, "  edited after posting, last at %s", rec.Comment.LastEditedAt.UTC().Format(time.RFC3339))
+		}
+		if b.RecordedBy == "agent_on_behalf" {
+			g.add(labelAsserted, "  recorded by an agent on %s's behalf, following their explicit acceptance; status does not verify that authorization", b.AcceptedBy)
+		} else {
+			g.add(labelAsserted, "  recorded by %s, the accepting human", b.AcceptedBy)
+		}
+		g.add(labelInfo, "  not a GitHub approving review, and it satisfies no branch-protection approval requirement; status does not establish sole-maintainer status or change-acceptor authority")
+	}
+	return accepted
 }
 
 func addConfigSection(r *statusReport, in statusInputs) {
