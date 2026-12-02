@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -29,21 +31,46 @@ var errConfirmationRequired = errors.New("the change was not confirmed")
 type configChange struct {
 	// apply makes the change to a candidate configuration.
 	apply func(*projectConfig) error
+	// steps, when set, replace apply: a consolidated change made one
+	// command at a time, so that the document is edited as the same
+	// commands would edit it in sequence. Only the final result is
+	// validated.
+	steps []func(*projectConfig) error
 	// retiredUnset marks "unset conditional-guidance" alone, the only change
 	// that may be made to an invalid configuration, and only when the
 	// result validates (#64 decision 2).
 	retiredUnset bool
 }
 
-// changeConfiguration makes one change to the configuration in projectDir by
+// configRel is the configuration file's path within a project.
+var configRel = filepath.Join(garageDirName, configFileName)
+
+// configPlan is one change, checked and prepared but not written: the
+// content to write, the change described in setting names, and the snapshot
+// the content was derived from.
+type configPlan struct {
+	snapshot configSnapshot
+	content  []byte
+	// report describes the change, with the comments it removes.
+	report string
+	// nothing is set when the configuration already has the requested value.
+	nothing bool
+}
+
+// token identifies the exact content the plan was derived from. A change
+// confirmed against a token is written only while the file still holds that
+// content.
+func (p configPlan) token() string {
+	sum := sha256.Sum256(p.snapshot.data)
+	return hex.EncodeToString(sum[:])
+}
+
+// planConfigChange prepares one change to the configuration in projectDir by
 // the same pipeline init uses: snapshot, strict decode, refuse an invalid
-// file, validate the complete candidate, edit the YAML nodes, check the
-// round trip, confirm, and replace the file atomically if it is unchanged.
-// ask is nil outside an interactive terminal; yes confirms without asking.
-func changeConfiguration(projectDir string, change configChange, ask prompter, yes bool, out io.Writer) error {
-	garageDir := filepath.Join(projectDir, garageDirName)
-	configPath := filepath.Join(garageDir, configFileName)
-	configRel := filepath.Join(garageDirName, configFileName)
+// file, validate the complete candidate, edit the YAML nodes, and check the
+// round trip. It writes nothing.
+func planConfigChange(projectDir string, change configChange) (configPlan, error) {
+	configPath := filepath.Join(projectDir, configRel)
 	stop := func(format string, args ...any) error {
 		return fmt.Errorf("%s was not changed: %s", configRel, fmt.Sprintf(format, args...))
 	}
@@ -53,69 +80,120 @@ func changeConfiguration(projectDir string, change configChange, ask prompter, y
 	readInfo, err := identifyFile(configPath)
 	if err != nil {
 		if _, readErr := readConfigFile(configPath); readErr != nil {
-			return readErr
+			return configPlan{}, readErr
 		}
-		return fmt.Errorf("cannot inspect %s: %w", configPath, err)
+		return configPlan{}, fmt.Errorf("cannot inspect %s: %w", configPath, err)
 	}
 	data, err := readConfigFile(configPath)
 	if err != nil {
-		return err
+		return configPlan{}, err
 	}
-	snapshot := configSnapshot{path: configPath, info: readInfo, data: data}
+	plan := configPlan{snapshot: configSnapshot{path: configPath, info: readInfo, data: data}}
 
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return stop("it is not valid YAML (%v); correct it by hand", err)
+		return configPlan{}, stop("it is not valid YAML (%v); correct it by hand", err)
 	}
 	before, err := decodeConfig(data)
 	if err != nil {
-		return stop("it does not match the configuration schema (%v); correct it by hand", err)
+		return configPlan{}, stop("it does not match the configuration schema (%v); correct it by hand", err)
 	}
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return stop("it is not a YAML mapping; correct it by hand")
+		return configPlan{}, stop("it is not a YAML mapping; correct it by hand")
 	}
 	if problems := validateConfig(before); problems != nil && !change.retiredUnset {
-		return stop("it is not a valid configuration:\n%s\nCorrect it first; \"garage config validate\" checks it",
+		return configPlan{}, stop("it is not a valid configuration:\n%s\nCorrect it first; \"garage config validate\" checks it",
 			formatProblems(problems))
 	}
 
-	// A second decode of the same bytes is an independent copy to change.
-	candidate, err := decodeConfig(data)
-	if err != nil {
-		return stop("%v", err)
+	steps := change.steps
+	if steps == nil {
+		steps = []func(*projectConfig) error{change.apply}
 	}
-	if err := change.apply(&candidate); err != nil {
-		return stop("%v", err)
+	// Each step changes an independent copy of the configuration so far,
+	// and its edit is merged into the document before the next step.
+	candidate := before
+	var removedComments []string
+	for i, step := range steps {
+		current := data
+		if i > 0 {
+			if current, err = encodeDocument(&doc); err != nil {
+				return configPlan{}, err
+			}
+		}
+		next, err := decodeConfig(current)
+		if err != nil {
+			return configPlan{}, stop("%v", err)
+		}
+		if err := step(&next); err != nil {
+			return configPlan{}, stop("%v", err)
+		}
+		removed, err := editDocument(&doc, candidate, next)
+		if err != nil {
+			return configPlan{}, err
+		}
+		removedComments = append(removedComments, removed...)
+		candidate = next
 	}
 	if problems := validateConfig(candidate); problems != nil {
-		return stop("the result would not be a valid configuration:\n%s", formatProblems(problems))
+		return configPlan{}, stop("the result would not be a valid configuration:\n%s", formatProblems(problems))
 	}
 	if reflect.DeepEqual(before, candidate) {
-		_, err := fmt.Fprintf(out, "Nothing to change; %s already has that value.\n", configRel)
-		return err
+		plan.nothing = true
+		return plan, nil
 	}
 
-	removedComments, err := editDocument(&doc, before, candidate)
-	if err != nil {
-		return err
-	}
 	content, err := encodeDocument(&doc)
 	if err != nil {
-		return err
+		return configPlan{}, err
 	}
 	// The written file must decode to exactly the validated configuration.
 	if check, err := decodeConfig(content); err != nil || !reflect.DeepEqual(check, candidate) {
-		return fmt.Errorf("internal error: the changed configuration did not round-trip; %s was not changed", configRel)
+		return configPlan{}, fmt.Errorf("internal error: the changed configuration did not round-trip; %s was not changed", configRel)
 	}
+	plan.content = content
+	plan.report = describeChanges(before, candidate) + describeRemovedComments(removedComments)
+	return plan, nil
+}
 
-	report := describeChanges(before, candidate) + describeRemovedComments(removedComments)
+// commit replaces the configuration atomically with the planned content,
+// provided the file is still exactly the one the plan was derived from.
+func (p configPlan) commit() error {
+	garageDir := filepath.Dir(p.snapshot.path)
+	garageInfo, err := ensureGarageDirectory(garageDir)
+	if err != nil {
+		return err
+	}
+	unchanged := func() error {
+		if p.snapshot.verifyUnchanged() != nil {
+			return fmt.Errorf("%w; %s was not changed: run the command again to apply it to the current content",
+				errConfigEditChanged, configRel)
+		}
+		return nil
+	}
+	return replaceConfiguration(p.snapshot.path, p.content, garageInfo,
+		prepareTemporaryConfig, commitConfigReplacement, unchanged)
+}
+
+// changeConfiguration makes one change to the configuration in projectDir:
+// it plans the change, confirms it, and commits it. ask is nil outside an
+// interactive terminal; yes confirms without asking.
+func changeConfiguration(projectDir string, change configChange, ask prompter, yes bool, out io.Writer) error {
+	plan, err := planConfigChange(projectDir, change)
+	if err != nil {
+		return err
+	}
+	if plan.nothing {
+		_, err := fmt.Fprintf(out, "Nothing to change; %s already has that value.\n", configRel)
+		return err
+	}
 	if !yes {
 		if ask == nil {
 			return fmt.Errorf("%w: %s was not changed; this change needs confirmation:\n\n%s\n"+
 				"Run the command in an interactive terminal to confirm it, or add --yes",
-				errConfirmationRequired, configRel, report)
+				errConfirmationRequired, configRel, plan.report)
 		}
-		if err := ask.Tell("\nThis will change " + configRel + ":\n\n" + report + "\n"); err != nil {
+		if err := ask.Tell("\nThis will change " + configRel + ":\n\n" + plan.report + "\n"); err != nil {
 			return err
 		}
 		ok, err := guide{p: ask}.yesNo("Write this change?", false)
@@ -127,24 +205,37 @@ func changeConfiguration(projectDir string, change configChange, ask prompter, y
 			return err
 		}
 	}
-
-	garageInfo, err := ensureGarageDirectory(garageDir)
-	if err != nil {
+	if err := plan.commit(); err != nil {
 		return err
 	}
-	unchanged := func() error {
-		if snapshot.verifyUnchanged() != nil {
-			return fmt.Errorf("%w; %s was not changed: run the command again to apply it to the current content",
-				errConfigEditChanged, configRel)
-		}
-		return nil
-	}
-	if err := replaceConfiguration(configPath, content, garageInfo,
-		prepareTemporaryConfig, commitConfigReplacement, unchanged); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(out, "Updated %s:\n\n%s", configRel, report)
+	_, err = fmt.Fprintf(out, "Updated %s:\n\n%s", configRel, plan.report)
 	return err
+}
+
+// errConfigPreviewStale reports that the configuration changed after a
+// change to it was previewed.
+var errConfigPreviewStale = errors.New("the configuration changed after the change was previewed")
+
+// confirmConfigChange writes a change that was previewed against token. The
+// change is planned again from the current file, and written only if that
+// file is still the one the preview was derived from, so a change made after
+// the preview is never merged into a write that was not previewed.
+func confirmConfigChange(projectDir string, change configChange, token string) (configPlan, error) {
+	plan, err := planConfigChange(projectDir, change)
+	if err != nil {
+		return configPlan{}, err
+	}
+	if plan.token() != token {
+		return configPlan{}, fmt.Errorf("%w; %s was not changed: preview the change again to apply it to the current content",
+			errConfigPreviewStale, configRel)
+	}
+	if plan.nothing {
+		return plan, nil
+	}
+	if err := plan.commit(); err != nil {
+		return configPlan{}, err
+	}
+	return plan, nil
 }
 
 // describeChanges lists every command-line setting whose value differs, in
@@ -461,20 +552,30 @@ func nodeComments(n *yaml.Node) []string {
 // loadConfigForCommand reads and validates the configuration for show and
 // get, reporting problems with setting names.
 func loadConfigForCommand(projectDir string) (projectConfig, error) {
-	configPath := filepath.Join(projectDir, garageDirName, configFileName)
-	data, err := readConfigFile(configPath)
+	cfg, _, err := readConfigForCommand(projectDir)
 	if err != nil {
 		return projectConfig{}, err
 	}
-	cfg, err := decodeConfig(data)
+	return cfg, nil
+}
+
+// readConfigForCommand is loadConfigForCommand that also returns a
+// configuration that decodes but is invalid, with decoded set, so that its
+// values can still be shown.
+func readConfigForCommand(projectDir string) (cfg projectConfig, decoded bool, err error) {
+	configPath := filepath.Join(projectDir, configRel)
+	data, err := readConfigFile(configPath)
 	if err != nil {
-		return projectConfig{}, fmt.Errorf("cannot parse %s: %w", configPath, err)
+		return projectConfig{}, false, err
+	}
+	cfg, err = decodeConfig(data)
+	if err != nil {
+		return projectConfig{}, false, fmt.Errorf("cannot parse %s: %w", configPath, err)
 	}
 	if problems := validateConfig(cfg); problems != nil {
-		return projectConfig{}, fmt.Errorf("%s is not a valid configuration:\n%s",
-			filepath.Join(garageDirName, configFileName), formatProblems(problems))
+		return cfg, true, fmt.Errorf("%s is not a valid configuration:\n%s", configRel, formatProblems(problems))
 	}
-	return cfg, nil
+	return cfg, true, nil
 }
 
 func currentDir() (string, error) {

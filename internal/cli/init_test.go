@@ -98,6 +98,7 @@ func desiredFrom(t *testing.T, args ...string) projectConfig {
 	readAll := func(name string) []string { v, _ := cmd.Flags().GetStringArray(name); return v }
 	f.IntegrationBranch = read("integration-branch")
 	f.ReleaseBranch = read("release-branch")
+	f.Stacks = readAll("stack")
 	f.PRReviewTriggers = readAll("pr-review-trigger")
 	f.AutomatedReviewer = read("automated-reviewer")
 	f.AutomatedReviewerRequest = read("automated-reviewer-request")
@@ -839,105 +840,55 @@ func TestInitProjectUsesTheGivenDirectory(t *testing.T) {
 	mustLoadValid(t, dir)
 }
 
-// builderGarageFlags are the flags that generate Builder Garage's own
-// committed configuration.
-var builderGarageFlags = []string{
-	"--integration-branch", "staging",
-	"--small-corrections", "enabled",
-	"--small-corrections-without-issue",
-	"--small-correction-classifier", "maintainer",
-	"--discovery", "implementer-judgment",
-	"--suggestions-backlog", "#24",
-	"--workflow-owner", "lead maintainer",
-	"--change-acceptor", "maintainer",
-	"--product-intent-acceptor", "Workflow Owner",
-	"--manual", "go@0.1",
-	"--release-branch", "main",
-	"--skill-target", "claude-code@2.1.277@2026-11-12",
-	"--skill-target", "codex@0.137.0@2026-11-12",
-	"--skill-target", "copilot-cli@1.0.93-1@2026-11-12",
-	"--skill-target", "cursor@2026.11.19-f005e9d@2026-11-20",
-}
-
-// withLF normalizes line endings. A Windows checkout may convert the
-// repository's files to CRLF; line endings are a checkout artifact, not
-// content, so comparisons with repository files ignore them.
-func withLF(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
-
-// documentedInitFlags returns the flags of the garage init command recorded
-// in docs/skill-adoption.md, with shell quoting removed.
-func documentedInitFlags(t *testing.T) []string {
-	t.Helper()
-	doc := withLF(readFile(t, filepath.Join("..", "..", "docs", "skill-adoption.md")))
-	start := strings.Index(doc, "```sh\ngarage init \\\n")
-	if start < 0 {
-		t.Fatal("docs/skill-adoption.md has no garage init command block")
-	}
-	block := doc[start+len("```sh\n"):]
-	block = block[:strings.Index(block, "```")]
-	block = strings.ReplaceAll(block, "\\\n", " ")
-
-	var words []string
-	var word strings.Builder
-	inWord, quoted := false, false
-	for _, r := range block {
-		switch {
-		case r == '"':
-			quoted, inWord = !quoted, true
-		case (r == ' ' || r == '\n') && !quoted:
-			if inWord {
-				words = append(words, word.String())
-				word.Reset()
-				inWord = false
-			}
-		default:
-			word.WriteRune(r)
-			inWord = true
-		}
-	}
-	if quoted {
-		t.Fatal("unbalanced quotes in the documented garage init command")
-	}
-	if inWord {
-		words = append(words, word.String())
-	}
-	return words[2:] // drop "garage init"
-}
-
-// Builder Garage's committed configuration must be exactly what the
-// documented noninteractive command generates, so it is never hand-authored
-// and the documentation never drifts from it.
-func TestCommittedConfigurationIsGeneratedByTheDocumentedCommand(t *testing.T) {
-	documented := documentedInitFlags(t)
-	if strings.Join(documented, "\x00") != strings.Join(builderGarageFlags, "\x00") {
-		t.Fatalf("documented flags differ from builderGarageFlags:\n%q\n%q", documented, builderGarageFlags)
-	}
-	committed := withLF(readFile(t, filepath.Join("..", "..", garageDirName, configFileName)))
-
-	dir := t.TempDir()
-	if _, err := initProject(dir, desiredFrom(t, documented...), nil); err != nil {
-		t.Fatalf("generate: %v", err)
-	}
-	if generated := readFile(t, configPathIn(dir)); generated != committed {
-		t.Errorf("the committed .garage/config.yaml is not what the documented command generates:\n--- generated\n%s\n--- committed\n%s",
-			generated, committed)
-	}
+// The committed configuration is maintained with Garage's own tools rather
+// than generated from a fixed command (#260 decision), so CI checks only that
+// it is valid, whatever values it holds.
+func TestCommittedConfigurationIsValid(t *testing.T) {
 	if _, err := loadValidConfig(filepath.Join("..", "..")); err != nil {
 		t.Errorf("the committed configuration does not validate: %v", err)
 	}
 }
 
-func TestBuilderGarageFlagsProduceAValidConfiguration(t *testing.T) {
+// noninteractiveInitFlags exercise every kind of flag a noninteractive init
+// takes: single values, lists, dependent settings, stacks, and skill targets.
+// The values are fixtures, not any project's configuration.
+var noninteractiveInitFlags = []string{
+	"--integration-branch", "develop",
+	"--small-corrections", "enabled",
+	"--small-corrections-without-issue",
+	"--small-correction-classifier", "reviewer:alice",
+	"--discovery", "implementer-judgment",
+	"--suggestions-backlog", "#7",
+	"--workflow-owner", "owner",
+	"--change-acceptor", "acceptor",
+	"--product-intent-acceptor", "owner",
+	"--manual", "go@0.1",
+	"--release-branch", "release",
+	"--stack", "40:suspended:octocat",
+	"--stack", "41:active:octocat,hubot",
+	"--skill-target", "claude-code@2.1.277@2026-11-12",
+	"--skill-target", "codex@0.137.0@2026-11-12",
+}
+
+func TestNoninteractiveInitFlagsProduceAValidConfiguration(t *testing.T) {
 	dir := newProjectDir(t)
-	if _, _, err := runCLI(t, "dev", append([]string{"init"}, builderGarageFlags...)...); err != nil {
+	if _, _, err := runCLI(t, "dev", append([]string{"init"}, noninteractiveInitFlags...)...); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	cfg := mustLoadValid(t, dir)
-	if !*cfg.Project.SmallCorrections.Enabled || cfg.Project.Authorities.SmallCorrectionClassifier.Role != "maintainer" {
-		t.Errorf("small corrections = %+v", cfg.Project.SmallCorrections)
+	pc := cfg.Project
+	if !*pc.SmallCorrections.Enabled || !*pc.SmallCorrections.WithoutIssue ||
+		formatAuthority(*pc.Authorities.SmallCorrectionClassifier) != "reviewer:alice" {
+		t.Errorf("small corrections = %+v, classifier = %+v", pc.SmallCorrections, pc.Authorities.SmallCorrectionClassifier)
 	}
-	if len(*cfg.Tooling.SkillTargets) != 4 {
-		t.Errorf("skill targets = %+v", *cfg.Tooling.SkillTargets)
+	if *pc.IntegrationBranch != "develop" || *pc.ReleaseBranch != "release" {
+		t.Errorf("branches = %q, %q", *pc.IntegrationBranch, *pc.ReleaseBranch)
+	}
+	if got := deref(pc.Stacks); len(got) != 2 || formatStack(got[0]) != "40:suspended:octocat" || formatStack(got[1]) != "41:active:octocat,hubot" {
+		t.Errorf("stacks = %+v", got)
+	}
+	if got := deref(cfg.Tooling.SkillTargets); len(got) != 2 || got[0].Harness != "claude-code" || got[1].Harness != "codex" {
+		t.Errorf("skill targets = %+v", got)
 	}
 }
 

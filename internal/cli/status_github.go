@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -17,9 +18,10 @@ import (
 //
 // GitHub is read through the gh command (#19 decision): Garage never stores
 // or handles a token. An invocation makes one primary query and at most one
-// follow-up query. On the authorized repository, the primary query also reads
-// #192's registry; the follow-up reads body-declared governing issues and any
-// registry-authorized predecessor PR chain. The runner refuses anything that
+// follow-up query. When the project configures stacked pull requests (E12),
+// the primary query also reads the trusted stack configuration and the
+// configured stacks' registries; the follow-up reads body-declared governing
+// issues and any registry-authorized predecessor PR chain. The runner refuses anything that
 // is not a read-only query, so status can never write GitHub state, and status
 // never waits, retries, or polls.
 
@@ -28,18 +30,22 @@ const statusGHTimeout = 30 * time.Second
 
 // statusQuery is the first request status sends to GitHub. It reads the
 // repository's default branch and one issue or pull request. Only the
-// authorized repository reads #192's registry in the same query. For an
+// project that configures stacked pull requests (E12) also reads, in the same
+// query, .garage/config.yaml on the default branch and on the integration
+// branch, which are the trusted stack configuration, and the registry issue of
+// every configured stack that is not completed (at most maxReadStacks). For an
 // issue, it also reads the pull requests that close it and the pull requests
 // that mention it, with their bodies, so a PR naming that issue in its
 // "## Governing issue" section is found. For a pull request, it reads reviews,
 // the head check state, and the issues it closes, with their comments.
-const statusQuery = `query($owner: String!, $name: String!, $number: Int!, $includeStackRegistry: Boolean!) {
+const statusQuery = `query($owner: String!, $name: String!, $number: Int!, $includeStacks: Boolean!, $integrationRef: String!, $r0: Int!, $i0: Boolean!, $r1: Int!, $i1: Boolean!, $r2: Int!, $i2: Boolean!, $r3: Int!, $i3: Boolean!) {
   repository(owner: $owner, name: $name) {
-    defaultBranchRef { name }
-    stackRegistry: issueOrPullRequest(number: 192) @include(if: $includeStackRegistry) {
-      __typename
-      ... on Issue { comments(last: 100) { totalCount pageInfo { hasPreviousPage } nodes { ...WorkflowComment } } }
-    }
+    defaultBranchRef { name stackConfig: target @include(if: $includeStacks) { ...ConfigFile } }
+    stackIntegrationRef: ref(qualifiedName: $integrationRef) @include(if: $includeStacks) { target { ...ConfigFile } }
+    stackRegistry0: issueOrPullRequest(number: $r0) @include(if: $i0) { ...StackRegistry }
+    stackRegistry1: issueOrPullRequest(number: $r1) @include(if: $i1) { ...StackRegistry }
+    stackRegistry2: issueOrPullRequest(number: $r2) @include(if: $i2) { ...StackRegistry }
+    stackRegistry3: issueOrPullRequest(number: $r3) @include(if: $i3) { ...StackRegistry }
     issueOrPullRequest(number: $number) {
       __typename
       ... on Issue {
@@ -50,6 +56,7 @@ const statusQuery = `query($owner: String!, $name: String!, $number: Int!, $incl
       }
       ... on PullRequest {
         number title url state body merged mergedAt baseRefName baseRefOid headRefName headRefOid
+        author { login __typename }
         headRepository { nameWithOwner } baseRepository { nameWithOwner }
         mergeCommit { oid }
         comments(last: 100) { totalCount pageInfo { hasPreviousPage } nodes { ...WorkflowComment } }
@@ -60,7 +67,9 @@ const statusQuery = `query($owner: String!, $name: String!, $number: Int!, $incl
     }
   }
 }
-fragment WorkflowComment on IssueComment { url body createdAt lastEditedAt authorAssociation author { login __typename } }`
+fragment WorkflowComment on IssueComment { url body createdAt lastEditedAt authorAssociation author { login __typename } }
+fragment ConfigFile on GitObject { ... on Commit { file(path: ".garage/config.yaml") { object { ... on Blob { text } } } } }
+fragment StackRegistry on IssueOrPullRequest { __typename ... on Issue { comments(last: 100) { totalCount pageInfo { hasPreviousPage } nodes { ...WorkflowComment } } } }`
 
 // maxGoverningIssues bounds how many body-declared governing issues the
 // follow-up read fetches. Any beyond it are reported as not read.
@@ -161,7 +170,13 @@ type ghRepository struct {
 
 // githubRepository derives the GitHub repository from the "origin" remote of
 // the repository in dir, locally and without network access.
-func githubRepository(ctx context.Context, dir string, git gitRunner) (ghRepository, error) {
+//
+// Only a supported integrated forge host is returned: github.com, or the
+// GitHub Enterprise Server host the operator designates in gh's GH_HOST
+// environment variable, read through getenv (#243). Any other host is refused
+// here, before gh is ever invoked. GH_HOST is the operator's declaration;
+// Garage does not verify that the host is GitHub Enterprise Server.
+func githubRepository(ctx context.Context, dir string, git gitRunner, getenv func(string) string) (ghRepository, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	out, err := git(ctx, dir, "config", "--get", "remote.origin.url")
@@ -172,7 +187,50 @@ func githubRepository(ctx context.Context, dir string, git gitRunner) (ghReposit
 	if len(parts) != 3 || parts[0] == "path" || parts[0] == "" || parts[1] == "" || parts[2] == "" {
 		return ghRepository{}, errors.New("the origin remote does not name a GitHub repository as host/owner/name")
 	}
+	if !supportedForgeHost(parts[0], getenv) {
+		return ghRepository{}, fmt.Errorf("%w: the origin host %s is not github.com or the GitHub Enterprise Server host named by GH_HOST",
+			errUnsupportedForgeHost, parts[0])
+	}
 	return ghRepository{Host: parts[0], Owner: parts[1], Name: parts[2]}, nil
+}
+
+// errUnsupportedForgeHost reports an origin host that is not a supported
+// integrated forge, refused before gh is invoked.
+var errUnsupportedForgeHost = errors.New("not a supported integrated forge")
+
+// githubDotCom is the GitHub host status always reads.
+const githubDotCom = "github.com"
+
+// supportedForgeHost reports whether host, already normalized by
+// normalizeRemoteURL, is github.com or the host named by GH_HOST.
+func supportedForgeHost(host string, getenv func(string) string) bool {
+	if host == githubDotCom {
+		return true
+	}
+	if getenv == nil {
+		return false
+	}
+	designated := normalizeGHHost(getenv("GH_HOST"))
+	return designated != "" && designated == host
+}
+
+// normalizeGHHost reduces a GH_HOST value to a lower-case host name, without
+// scheme, user information, port, or path, so that it compares with an origin
+// host normalized by normalizeRemoteURL. It returns "" when nothing usable
+// remains.
+func normalizeGHHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "//" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }
 
 // errGitHubNotConsulted reports that status could not read GitHub. The view
@@ -311,6 +369,8 @@ type ghItem struct {
 	} `json:"timelineItems"`
 
 	// Pull request only.
+	// Author is the pull request's author; nil for a deleted account.
+	Author      *ghActor   `json:"author"`
 	Body        string     `json:"body"`
 	Merged      bool       `json:"merged"`
 	MergedAt    *time.Time `json:"mergedAt"`
@@ -345,14 +405,74 @@ type ghItem struct {
 
 	// Set by status, not decoded from the item: the repository's default
 	// branch, and the governing issues the follow-up read fetched.
-	DefaultBranch         string             `json:"-"`
-	RepositoryHost        string             `json:"-"`
-	BodyIssues            []ghClosingIssue   `json:"-"`
-	BodyIssueNotes        []string           `json:"-"`
-	RepositoryIdentity    string             `json:"-"`
-	StackRegistryFetched  bool               `json:"-"`
-	StackRegistryComments []ghComment        `json:"-"`
-	StatusPRs             map[int]ghStatusPR `json:"-"`
+	DefaultBranch      string             `json:"-"`
+	RepositoryHost     string             `json:"-"`
+	BodyIssues         []ghClosingIssue   `json:"-"`
+	BodyIssueNotes     []string           `json:"-"`
+	RepositoryIdentity string             `json:"-"`
+	StatusPRs          map[int]ghStatusPR `json:"-"`
+
+	// Set by status for stacked pull requests (E12): the stacks this
+	// checkout's configuration declares, the trusted configuration read from
+	// GitHub, and the registry read of each stack that is not completed.
+	StackConfigs    []stackConfig             `json:"-"`
+	StackTrust      stackTrustRead            `json:"-"`
+	StackRegistries map[int]stackRegistryRead `json:"-"`
+}
+
+// stackTrustRead holds .garage/config.yaml as GitHub returned it on the
+// default branch and on the integration branch. A nil text means the file was
+// absent. Fetched is false when the read was not made or failed.
+type stackTrustRead struct {
+	Fetched           bool
+	DefaultConfig     *string
+	IntegrationConfig *string
+}
+
+// stackRegistryRead holds one configured stack's registry issue comments.
+type stackRegistryRead struct {
+	Fetched  bool
+	Comments []ghComment
+}
+
+// stackReadPlan is what the primary query reads for stacked pull requests:
+// the trusted configuration when any stack is configured, and the registries
+// of the configured stacks that are not completed. The checkout's own
+// configuration only chooses what is read; the trusted read decides.
+type stackReadPlan struct {
+	Configured  bool
+	Integration string
+	Registries  []int
+}
+
+func newStackReadPlan(stacks []stackConfig, integration string) stackReadPlan {
+	plan := stackReadPlan{Configured: len(stacks) > 0, Integration: integration}
+	for _, s := range stacks {
+		if s.State != stackCompleted && len(plan.Registries) < maxReadStacks {
+			plan.Registries = append(plan.Registries, s.RegistryIssue)
+		}
+	}
+	return plan
+}
+
+type ghConfigFile struct {
+	File *struct {
+		Object *struct {
+			Text *string `json:"text"`
+		} `json:"object"`
+	} `json:"file"`
+}
+
+func (f *ghConfigFile) text() *string {
+	if f == nil || f.File == nil || f.File.Object == nil {
+		return nil
+	}
+	return f.File.Object.Text
+}
+
+type ghStackRegistry struct {
+	Typename string     `json:"__typename"`
+	Comments ghComments `json:"comments"`
 }
 
 func (it *ghItem) isPullRequest() bool { return it.Typename == "PullRequest" }
@@ -361,13 +481,17 @@ type ghResponse struct {
 	Data *struct {
 		Repository *struct {
 			DefaultBranchRef *struct {
-				Name string `json:"name"`
+				Name        string        `json:"name"`
+				StackConfig *ghConfigFile `json:"stackConfig"`
 			} `json:"defaultBranchRef"`
-			StackRegistry *struct {
-				Typename string     `json:"__typename"`
-				Comments ghComments `json:"comments"`
-			} `json:"stackRegistry"`
-			Item *ghItem `json:"issueOrPullRequest"`
+			StackIntegrationRef *struct {
+				Target *ghConfigFile `json:"target"`
+			} `json:"stackIntegrationRef"`
+			StackRegistry0 *ghStackRegistry `json:"stackRegistry0"`
+			StackRegistry1 *ghStackRegistry `json:"stackRegistry1"`
+			StackRegistry2 *ghStackRegistry `json:"stackRegistry2"`
+			StackRegistry3 *ghStackRegistry `json:"stackRegistry3"`
+			Item           *ghItem          `json:"issueOrPullRequest"`
 		} `json:"repository"`
 	} `json:"data"`
 	Errors []struct {
@@ -377,19 +501,52 @@ type ghResponse struct {
 	} `json:"errors"`
 }
 
-// fetchStatusItem makes the invocation's primary GitHub read. A registry-only
-// error is retained as unknown membership; other read failures are errors.
-func fetchStatusItem(ctx context.Context, gh ghRunner, repo ghRepository, number int) (*ghItem, error) {
+// stackResponsePath reports whether a GraphQL error path belongs to a stack
+// read, and which: "trust" for the trusted configuration, or the registry
+// alias index.
+func stackResponsePath(path []any) (trust bool, registry int, ok bool) {
+	if len(path) < 2 || path[0] != "repository" {
+		return false, 0, false
+	}
+	switch field, _ := path[1].(string); {
+	case field == "stackIntegrationRef", field == "defaultBranchRef" && len(path) >= 3 && path[2] == "stackConfig":
+		return true, 0, true
+	case strings.HasPrefix(field, "stackRegistry"):
+		i, err := strconv.Atoi(strings.TrimPrefix(field, "stackRegistry"))
+		if err == nil && i >= 0 && i < maxReadStacks {
+			return false, i, true
+		}
+	}
+	return false, 0, false
+}
+
+// fetchStatusItem makes the invocation's primary GitHub read. An error in a
+// stack read is retained as unknown stack state; other read failures are
+// errors.
+func fetchStatusItem(ctx context.Context, gh ghRunner, repo ghRepository, number int, plan stackReadPlan) (*ghItem, error) {
 	ctx, cancel := context.WithTimeout(ctx, statusGHTimeout)
 	defer cancel()
 
-	stdout, stderr, err := readOnlyGH(gh)(ctx, "api", "graphql",
+	integration := plan.Integration
+	if integration == "" {
+		integration = defaultIntegrationBranch
+	}
+	args := []string{"api", "graphql",
 		"--hostname", repo.Host,
-		"-f", "query="+statusQuery,
-		"-F", "owner="+repo.Owner,
-		"-F", "name="+repo.Name,
-		"-F", "includeStackRegistry="+strconv.FormatBool(repo.Host == authorizedStackHost && repo.Owner+"/"+repo.Name == authorizedStackRepository),
-		"-F", "number="+strconv.Itoa(number))
+		"-f", "query=" + statusQuery,
+		"-F", "owner=" + repo.Owner,
+		"-F", "name=" + repo.Name,
+		"-F", "includeStacks=" + strconv.FormatBool(plan.Configured),
+		"-f", "integrationRef=refs/heads/" + integration}
+	for i := 0; i < maxReadStacks; i++ {
+		registry, include := 1, false
+		if i < len(plan.Registries) {
+			registry, include = plan.Registries[i], true
+		}
+		args = append(args, "-F", fmt.Sprintf("r%d=%d", i, registry), "-F", fmt.Sprintf("i%d=%t", i, include))
+	}
+	args = append(args, "-F", "number="+strconv.Itoa(number))
+	stdout, stderr, err := readOnlyGH(gh)(ctx, args...)
 
 	var resp ghResponse
 	decodeErr := json.Unmarshal(stdout, &resp)
@@ -402,11 +559,15 @@ func fetchStatusItem(ctx context.Context, gh ghRunner, repo ghRepository, number
 	if decodeErr != nil {
 		return nil, ghUnavailable{"gh returned a response that is not valid JSON"}
 	}
-	registryReadError := false
+	trustReadError := false
+	registryReadError := make([]bool, maxReadStacks)
 	for _, responseError := range resp.Errors {
-		if len(responseError.Path) >= 2 &&
-			responseError.Path[0] == "repository" && responseError.Path[1] == "stackRegistry" {
-			registryReadError = true
+		if trust, registry, ok := stackResponsePath(responseError.Path); ok {
+			if trust {
+				trustReadError = true
+			} else {
+				registryReadError[registry] = true
+			}
 			continue
 		}
 		return nil, ghUnavailable{"GitHub reported an error: " + oneLine(responseError.Message)}
@@ -421,11 +582,24 @@ func fetchStatusItem(ctx context.Context, gh ghRunner, repo ghRepository, number
 	if ref := resp.Data.Repository.DefaultBranchRef; ref != nil {
 		item.DefaultBranch = ref.Name
 	}
-	if repo.Host == authorizedStackHost && repo.Owner+"/"+repo.Name == authorizedStackRepository {
-		item.StackRegistryFetched = !registryReadError
-		if !registryReadError && resp.Data.Repository.StackRegistry != nil &&
-			resp.Data.Repository.StackRegistry.Typename == "Issue" {
-			item.StackRegistryComments = resp.Data.Repository.StackRegistry.Comments.Nodes
+	if plan.Configured {
+		repository := resp.Data.Repository
+		item.StackTrust = stackTrustRead{Fetched: !trustReadError && repository.DefaultBranchRef != nil}
+		if item.StackTrust.Fetched {
+			item.StackTrust.DefaultConfig = repository.DefaultBranchRef.StackConfig.text()
+			if ref := repository.StackIntegrationRef; ref != nil {
+				item.StackTrust.IntegrationConfig = ref.Target.text()
+			}
+		}
+		registries := []*ghStackRegistry{repository.StackRegistry0, repository.StackRegistry1,
+			repository.StackRegistry2, repository.StackRegistry3}
+		item.StackRegistries = make(map[int]stackRegistryRead, len(plan.Registries))
+		for i, number := range plan.Registries {
+			read := stackRegistryRead{Fetched: !registryReadError[i]}
+			if read.Fetched && registries[i] != nil && registries[i].Typename == "Issue" {
+				read.Comments = registries[i].Comments.Nodes
+			}
+			item.StackRegistries[number] = read
 		}
 	}
 	return item, nil
@@ -538,7 +712,7 @@ func fetchStatusReferences(ctx context.Context, gh ghRunner, repo ghRepository, 
 
 func notFoundResponse(resp ghResponse) bool {
 	for _, e := range resp.Errors {
-		if len(e.Path) >= 2 && e.Path[0] == "repository" && e.Path[1] == "stackRegistry" {
+		if _, _, stack := stackResponsePath(e.Path); stack {
 			continue
 		}
 		if e.Type == "NOT_FOUND" && strings.Contains(e.Message, "issue or pull request") {
@@ -584,3 +758,7 @@ func oneLine(s string) string {
 	}
 	return ""
 }
+
+// notConsultedPrefix begins the status header line that gives the reason
+// GitHub was not consulted. garage web reads the same line.
+const notConsultedPrefix = "GITHUB WAS NOT CONSULTED: "

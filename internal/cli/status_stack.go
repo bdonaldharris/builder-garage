@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -12,20 +13,35 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// Stacked pull requests (E12). A project lists its stacks in configuration;
+// each stack's registry is the latest counted registry record on its registry
+// issue, written by one of its configured registry authorities.
+//
+// Two registry formats exist. garage_stack: 2 is the current format. The
+// historical garage_stack: 1 format is the #192 GitLab stack's, which is
+// suspended and frozen; it is read exactly as recorded, with the rules it was
+// recorded under, and only on issue #192 (#224 D4).
 const (
-	stackProgramIssue            = 192
-	stackPrerequisiteChangeIssue = 196
-	stackRegistryMarker          = "[WORKFLOW OWNER — GITLAB STACK REGISTRY]"
-	stackEntryCount              = 6
-	authorizedStackHost          = "github.com"
-	authorizedStackRepository    = "bdonaldharris/builder-garage"
+	stackRegistryMarker = "[WORKFLOW OWNER — STACK REGISTRY]"
+	stackFormatCurrent  = 2
+
+	legacyStackFormat                  = 1
+	legacyStackRegistryMarker          = "[WORKFLOW OWNER — GITLAB STACK REGISTRY]"
+	legacyStackProgramIssue            = 192
+	legacyStackPrerequisiteChangeIssue = 196
+	legacyStackEntryCount              = 6
 )
 
 var stackBranchPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
-var stackMaintenanceBranchPattern = regexp.MustCompile(`^maintenance/stack-192/[A-Za-z0-9._/-]+$`)
+
+// stackMaintenancePrefix is the branch prefix of a stack's temporary
+// maintenance heads: maintenance/stack-<registry issue>/.
+func stackMaintenancePrefix(registryIssue int) string {
+	return fmt.Sprintf("maintenance/stack-%d/", registryIssue)
+}
 
 type stackPrerequisite struct {
-	Issue       int    `yaml:"issue"`
+	Issue       int    `yaml:"issue,omitempty"`
 	PullRequest *int   `yaml:"pull_request,omitempty"`
 	Branch      string `yaml:"branch"`
 }
@@ -50,9 +66,12 @@ type stackRegistry struct {
 	GarageStack          int                  `yaml:"garage_stack"`
 	ProgramIssue         int                  `yaml:"program_issue"`
 	Repository           string               `yaml:"repository"`
-	PrerequisiteChangePR int                  `yaml:"prerequisite_change_pr"`
+	PrerequisiteChangePR int                  `yaml:"prerequisite_change_pr,omitempty"`
 	Entries              []stackRegistryEntry `yaml:"entries"`
 }
+
+// legacy reports whether the registry uses the historical #192 format.
+func (r *stackRegistry) legacy() bool { return r.GarageStack == legacyStackFormat }
 
 type stackDependency struct {
 	GarageStack             int    `yaml:"garage_stack"`
@@ -77,6 +96,7 @@ type stackMaintenance struct {
 
 type stackRegistryRecord struct {
 	Registry *stackRegistry
+	Marker   string
 	URL      string
 	Problem  string
 }
@@ -86,9 +106,13 @@ type stackValidation struct {
 	Valid       bool
 	Unknown     bool
 	Maintenance bool
-	RegistryURL string
-	Entry       *stackRegistryEntry
-	Problem     string
+	// Historical is set when a suspended stack's declaration matches its
+	// registry as recorded: history, never a stack destination.
+	Historical    bool
+	RegistryIssue int
+	RegistryURL   string
+	Entry         *stackRegistryEntry
+	Problem       string
 }
 
 func parseStackDependency(body string) (*stackDependency, bool, error) {
@@ -143,53 +167,91 @@ func decodeStrictYAML(raw string, value any) error {
 	return nil
 }
 
-func latestStackRegistry(comments []ghComment) stackRegistryRecord {
+// stackRecordAuthor reports whether a comment counts as a stack authority's
+// record: a counted author association, and an author login that the stack's
+// configuration names (#224 D2). Association alone never counts, and a
+// comment without a returned author never counts.
+func stackRecordAuthor(comment ghComment, authorities []string) bool {
+	if !contains(countedAssociations, comment.AuthorAssociation) || comment.Author == nil {
+		return false
+	}
+	for _, login := range authorities {
+		if strings.EqualFold(login, comment.Author.Login) {
+			return true
+		}
+	}
+	return false
+}
+
+// latestStackRegistry returns the latest registry record among a registry
+// issue's comments that one of authorities wrote. Either marker is read; which
+// format a marker may carry is checked by validateStackRegistry.
+func latestStackRegistry(comments []ghComment, authorities []string) stackRegistryRecord {
 	var latest *ghComment
+	marker := ""
 	for i := range comments {
 		comment := &comments[i]
-		if !contains(countedAssociations, comment.AuthorAssociation) {
+		if !stackRecordAuthor(*comment, authorities) {
 			continue
 		}
 		body := strings.ReplaceAll(comment.Body, "\r\n", "\n")
 		first, _, _ := strings.Cut(strings.TrimLeft(body, " \t\n"), "\n")
-		if strings.TrimSpace(first) == stackRegistryMarker {
-			latest = comment
+		if first = strings.TrimSpace(first); first == stackRegistryMarker || first == legacyStackRegistryMarker {
+			latest, marker = comment, first
 		}
 	}
 	if latest == nil {
-		return stackRegistryRecord{Problem: "issue #192 has no counted Workflow Owner GitLab Stack Registry record"}
+		return stackRegistryRecord{Problem: "the registry issue has no Stack Registry record by a configured registry authority"}
 	}
 	body := strings.ReplaceAll(latest.Body, "\r\n", "\n")
 	_, rest, _ := strings.Cut(strings.TrimLeft(body, " \t\n"), "\n")
 	raw, ok := firstYAMLBlock(rest)
 	if !ok {
-		return stackRegistryRecord{URL: latest.URL, Problem: "the latest GitLab Stack Registry record has no fenced YAML block"}
+		return stackRegistryRecord{URL: latest.URL, Marker: marker, Problem: "the latest Stack Registry record has no fenced YAML block"}
 	}
 	var registry stackRegistry
 	if err := decodeStrictYAML(raw, &registry); err != nil {
-		return stackRegistryRecord{URL: latest.URL, Problem: "the latest GitLab Stack Registry record is malformed: " + err.Error()}
+		return stackRegistryRecord{URL: latest.URL, Marker: marker, Problem: "the latest Stack Registry record is malformed: " + err.Error()}
 	}
-	return stackRegistryRecord{Registry: &registry, URL: latest.URL}
+	return stackRegistryRecord{Registry: &registry, Marker: marker, URL: latest.URL}
 }
 
-func validateStackRegistry(registry *stackRegistry, host, repository, integration, release string) error {
-	if registry.GarageStack != 1 || registry.ProgramIssue != stackProgramIssue {
-		return errors.New("the registry must declare garage_stack: 1 and program_issue: 192")
+// validateStackRegistry checks a registry record from the registry issue of
+// a configured stack: its format and marker, its repository, and its single
+// linear dependency chain, starting at the integration branch.
+func validateStackRegistry(registry *stackRegistry, marker string, registryIssue int, repository, integration, release string) error {
+	switch registry.GarageStack {
+	case stackFormatCurrent:
+		if marker != stackRegistryMarker {
+			return fmt.Errorf("a garage_stack: 2 registry must begin with %s", stackRegistryMarker)
+		}
+		if registry.ProgramIssue != registryIssue {
+			return fmt.Errorf("the registry must declare program_issue: %d, its registry issue", registryIssue)
+		}
+		if registry.PrerequisiteChangePR != 0 {
+			return errors.New("a garage_stack: 2 registry has no prerequisite_change_pr")
+		}
+		if len(registry.Entries) < 1 {
+			return errors.New("the registry must contain at least one entry")
+		}
+	case legacyStackFormat:
+		// The historical #192 format, read exactly as it was recorded.
+		if marker != legacyStackRegistryMarker || registry.ProgramIssue != legacyStackProgramIssue ||
+			registryIssue != legacyStackProgramIssue {
+			return errors.New("garage_stack: 1 is the historical #192 GitLab stack format; it is read only on issue #192, with its own marker and program_issue: 192")
+		}
+		if registry.PrerequisiteChangePR < 1 {
+			return errors.New("the registry does not identify the merged prerequisite-change pull request")
+		}
+		if len(registry.Entries) != legacyStackEntryCount {
+			return fmt.Errorf("the registry must contain exactly %d feature entries", legacyStackEntryCount)
+		}
+	default:
+		return fmt.Errorf("the registry must declare garage_stack: %d (or %d, the historical #192 format), not %d",
+			stackFormatCurrent, legacyStackFormat, registry.GarageStack)
 	}
-	if host != authorizedStackHost {
-		return fmt.Errorf("the #192 stack exception is not authorized on host %q", host)
-	}
-	if repository != authorizedStackRepository {
-		return fmt.Errorf("the #192 stack exception is not authorized for repository %q", repository)
-	}
-	if registry.Repository == "" || registry.Repository != repository {
+	if registry.Repository == "" || !strings.EqualFold(registry.Repository, repository) {
 		return fmt.Errorf("the registry repository %q does not match %s", registry.Repository, repository)
-	}
-	if registry.PrerequisiteChangePR < 1 {
-		return errors.New("the registry does not identify the merged prerequisite-change pull request")
-	}
-	if len(registry.Entries) != stackEntryCount {
-		return fmt.Errorf("the registry must contain exactly %d feature entries", stackEntryCount)
 	}
 	byIssue := make(map[int]stackRegistryEntry, len(registry.Entries))
 	branches := make(map[string]bool, len(registry.Entries))
@@ -200,23 +262,31 @@ func validateStackRegistry(registry *stackRegistry, host, repository, integratio
 		if _, exists := byIssue[entry.Issue]; exists {
 			return fmt.Errorf("issue #%d appears more than once in the registry", entry.Issue)
 		}
-		if !validStackBranch(entry.Branch) || entry.Branch == integration || entry.Branch == release {
+		if !validStackBranch(entry.Branch) || entry.Branch == integration || entry.Branch == release ||
+			strings.HasPrefix(entry.Branch, "maintenance/") {
 			return fmt.Errorf("registry entry #%d has an invalid or reserved branch %q", entry.Issue, entry.Branch)
 		}
 		if branches[entry.Branch] {
 			return fmt.Errorf("branch %q appears more than once in the registry", entry.Branch)
 		}
-		if entry.DirectPrerequisite.Issue < 1 || (entry.DirectPrerequisite.PullRequest != nil && entry.DirectPrerequisite.pullRequestNumber() < 1) ||
-			!validStackBranch(entry.DirectPrerequisite.Branch) {
+		switch {
+		case i == 0 && !registry.legacy():
+			// A current-format stack starts at the integration branch itself.
+			if entry.DirectPrerequisite.Branch != integration || entry.DirectPrerequisite.Issue != 0 ||
+				entry.DirectPrerequisite.PullRequest != nil {
+				return fmt.Errorf("the first entry must depend directly on the integration branch: direct_prerequisite names only branch: %s", integration)
+			}
+		case entry.DirectPrerequisite.Issue < 1 ||
+			(entry.DirectPrerequisite.PullRequest != nil && entry.DirectPrerequisite.pullRequestNumber() < 1) ||
+			!validStackBranch(entry.DirectPrerequisite.Branch):
 			return fmt.Errorf("registry entry #%d has an incomplete direct prerequisite", entry.Issue)
-		}
-		if i == 0 {
-			if entry.DirectPrerequisite.Issue != stackPrerequisiteChangeIssue ||
+		case i == 0:
+			if entry.DirectPrerequisite.Issue != legacyStackPrerequisiteChangeIssue ||
 				entry.DirectPrerequisite.pullRequestNumber() != registry.PrerequisiteChangePR ||
 				entry.DirectPrerequisite.Branch != integration {
 				return errors.New("the first entry must depend on issue #196's merged prerequisite-change PR into E1")
 			}
-		} else {
+		default:
 			previous := registry.Entries[i-1]
 			if entry.DirectPrerequisite.Issue != previous.Issue || entry.DirectPrerequisite.Branch != previous.Branch {
 				return fmt.Errorf("registry entry #%d must depend directly on entry #%d and its registered branch",
@@ -236,6 +306,137 @@ func validStackBranch(branch string) bool {
 		!strings.Contains(branch, "@{")
 }
 
+// configuredStack is one configured stack (E12) with its registry as read.
+// Registry is set only when the stack is not completed and its latest
+// registry record is valid.
+type configuredStack struct {
+	Config   stackConfig
+	Record   stackRegistryRecord
+	Registry *stackRegistry
+	Problem  string
+}
+
+func (s configuredStack) label() string { return fmt.Sprintf("stack #%d", s.Config.RegistryIssue) }
+
+// stackEnvironment is the stack configuration status evaluates: the
+// configured stacks, trusted only when the configuration on GitHub confirms
+// this checkout's.
+type stackEnvironment struct {
+	Configured bool
+	// Problem is why the stack configuration is not trusted; while it is set,
+	// no stack grants anything.
+	Problem string
+	Stacks  []configuredStack
+}
+
+func (e stackEnvironment) stack(registryIssue int) *configuredStack {
+	for i := range e.Stacks {
+		if e.Stacks[i].Config.RegistryIssue == registryIssue {
+			return &e.Stacks[i]
+		}
+	}
+	return nil
+}
+
+// trustedStackConfig is the part of a .garage/config.yaml read from GitHub
+// that stack trust uses. It is decoded leniently: the copy on another branch
+// may be older or newer than this garage.
+type trustedStackConfig struct {
+	Project *struct {
+		IntegrationBranch *string       `yaml:"integration_branch"`
+		Stacks            []stackConfig `yaml:"stacks"`
+	} `yaml:"project"`
+}
+
+func parseTrustedStackConfig(text string) (trustedStackConfig, error) {
+	var cfg trustedStackConfig
+	err := yaml.Unmarshal([]byte(text), &cfg)
+	return cfg, err
+}
+
+// stackTrustProblem decides whether this checkout's stack configuration may
+// be used (#224 D2). The integration branch's configuration is the trusted
+// source, and the default branch anchors which branch that is: a pull request
+// cannot make its own branch the trusted source by renaming E1. The checkout's
+// configuration only chose what was read; it must equal the trusted copy.
+func stackTrustProblem(it *ghItem, integration string) string {
+	trust := it.StackTrust
+	switch {
+	case !trust.Fetched:
+		return "the trusted stack configuration was not read from GitHub"
+	case trust.DefaultConfig == nil:
+		return "the default branch has no .garage/config.yaml, so the integration branch cannot be confirmed"
+	case trust.IntegrationConfig == nil:
+		return fmt.Sprintf("the integration branch %s has no .garage/config.yaml on GitHub", integration)
+	}
+	anchor, err := parseTrustedStackConfig(*trust.DefaultConfig)
+	if err != nil {
+		return "the default branch's .garage/config.yaml cannot be read: " + oneLine(err.Error())
+	}
+	anchored := defaultIntegrationBranch
+	if anchor.Project != nil && anchor.Project.IntegrationBranch != nil {
+		anchored = *anchor.Project.IntegrationBranch
+	}
+	if anchored != integration {
+		return fmt.Sprintf("the default branch's configuration names integration branch %s, not %s; stack configuration is trusted only on the integration branch the default branch names",
+			anchored, integration)
+	}
+	trusted, err := parseTrustedStackConfig(*trust.IntegrationConfig)
+	if err != nil {
+		return fmt.Sprintf("the .garage/config.yaml on %s cannot be read: %s", integration, oneLine(err.Error()))
+	}
+	var trustedStacks []stackConfig
+	if trusted.Project != nil {
+		trustedStacks = trusted.Project.Stacks
+	}
+	if !equalStackConfigs(trustedStacks, it.StackConfigs) {
+		return fmt.Sprintf("this checkout's stacks (E12) differ from the configuration on %s; only the configuration on %s is trusted",
+			integration, integration)
+	}
+	return ""
+}
+
+func equalStackConfigs(a, b []stackConfig) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// resolveStacks evaluates the configured stacks for one status read.
+func resolveStacks(it *ghItem, repository, integration, release string) stackEnvironment {
+	env := stackEnvironment{Configured: len(it.StackConfigs) > 0}
+	if !env.Configured {
+		return env
+	}
+	env.Problem = stackTrustProblem(it, integration)
+	for _, cfg := range it.StackConfigs {
+		s := configuredStack{Config: cfg}
+		read, ok := it.StackRegistries[cfg.RegistryIssue]
+		switch {
+		case cfg.State == stackCompleted:
+			s.Problem = s.label() + " is completed"
+		case !ok || !read.Fetched:
+			s.Problem = fmt.Sprintf("the registry on issue #%d was not read", cfg.RegistryIssue)
+		default:
+			s.Record = latestStackRegistry(read.Comments, cfg.RegistryAuthorities)
+			switch {
+			case s.Record.Registry == nil:
+				s.Problem = fmt.Sprintf("%s: %s", s.label(), s.Record.Problem)
+			default:
+				if err := validateStackRegistry(s.Record.Registry, s.Record.Marker, cfg.RegistryIssue,
+					repository, integration, release); err != nil {
+					s.Problem = fmt.Sprintf("%s: %s", s.label(), err.Error())
+				} else {
+					s.Registry = s.Record.Registry
+				}
+			}
+		}
+		env.Stacks = append(env.Stacks, s)
+	}
+	return env
+}
+
 func statusReferencesToFetch(it *ghItem, host, repository, integration, release string) []int {
 	numbers := append([]int(nil), bodyIssuesToFetch(it)...)
 	numbers = append(numbers, stackPRReferencesToFetch(it, host, repository, integration, release)...)
@@ -251,19 +452,30 @@ func statusReferencesToFetch(it *ghItem, host, repository, integration, release 
 	return result
 }
 
+// stackPRReferencesToFetch names the predecessor pull requests the stack
+// subject's validation reads: the legacy prerequisite-change PR, and each
+// registered predecessor feature PR. Nothing is read for a subject in no
+// readable stack, or while the stack configuration is not trusted.
 func stackPRReferencesToFetch(it *ghItem, host, repository, integration, release string) []int {
-	if !it.isPullRequest() || host != authorizedStackHost || repository != authorizedStackRepository {
+	env := resolveStacks(it, repository, integration, release)
+	if !env.Configured || env.Problem != "" {
 		return nil
 	}
-	registry, _, problem := stackRegistryForStatus(it, host, repository, integration, release)
-	if problem != "" {
+	stack, entry, ok := stackSubject(it, env)
+	if !it.isPullRequest() {
+		stack, entry, ok = stackIssueEntry(it.Number, env)
+		if ok && (stack.Config.State != stackActive || activeMembershipProblem(env, stack, it.Number) != "") {
+			return nil
+		}
+	}
+	if !ok || stack.Registry == nil {
 		return nil
 	}
-	entry, ok := stackEntryForStatus(it, registry)
-	if !ok {
-		return nil
+	registry := stack.Registry
+	var numbers []int
+	if registry.PrerequisiteChangePR > 0 {
+		numbers = append(numbers, registry.PrerequisiteChangePR)
 	}
-	numbers := []int{registry.PrerequisiteChangePR}
 	for i := 0; i < entry.Sequence; i++ {
 		if number := registry.Entries[i].DirectPrerequisite.pullRequestNumber(); number > 0 {
 			numbers = append(numbers, number)
@@ -272,8 +484,139 @@ func stackPRReferencesToFetch(it *ghItem, host, repository, integration, release
 	return numbers
 }
 
+// stackIssueEntry uses the governing issue's identity, never references in
+// its prose. Prefer active enrollment; suspended records are history only.
+func stackIssueEntry(issue int, env stackEnvironment) (*configuredStack, stackRegistryEntry, bool) {
+	for _, state := range []string{stackActive, stackSuspended} {
+		for i := range env.Stacks {
+			stack := &env.Stacks[i]
+			if stack.Config.State != state || stack.Registry == nil {
+				continue
+			}
+			if entry, ok := stackRegistryEntries(stack.Registry)[issue]; ok {
+				return stack, entry, true
+			}
+		}
+	}
+	return nil, stackRegistryEntry{}, false
+}
+
+// issueStackDestination reports routing facts before the subject has a PR.
+// It never invents a PR or certifies implementation approval or protection.
+type issueStackDestination struct {
+	Stack   *configuredStack
+	Entry   *stackRegistryEntry
+	Target  string
+	Problem string
+}
+
+func stackDestinationForIssue(it *ghItem, repository, integration, release string) *issueStackDestination {
+	env := resolveStacks(it, repository, integration, release)
+	if !env.Configured {
+		return nil
+	}
+	result := &issueStackDestination{}
+	if env.Problem != "" {
+		result.Problem = env.Problem
+		return result
+	}
+	stack, entry, found := stackIssueEntry(it.Number, env)
+	if found {
+		result.Stack, result.Entry = stack, &entry
+		if stack.Config.State == stackActive {
+			if problem := activeMembershipProblem(env, stack, it.Number); problem != "" {
+				result.Problem = problem
+				return result
+			}
+		}
+	}
+	// Unknown membership in any active registry grants no destination, even
+	// if another readable registry does not enroll this issue.
+	for _, s := range env.Stacks {
+		if s.Config.State == stackActive && s.Registry == nil {
+			result.Problem = "stack membership is unknown: " + s.Problem
+			return result
+		}
+	}
+	if !found {
+		return nil
+	}
+	if stack.Config.State != stackActive {
+		result.Problem = stack.label() + " is suspended; its registry is history only"
+		return result
+	}
+	if it.State != "OPEN" {
+		result.Problem = "the governing issue is not open"
+		return result
+	}
+	// Validate the existing predecessors, not a fictional subject PR. A
+	// dependent's own missing binding also blocks it before its PR exists.
+	for i := 0; i < entry.Sequence; i++ {
+		if problem := stackPrerequisitePRProblem(stack.Registry, stack.Registry.Entries[i]); problem != "" {
+			result.Problem = problem
+			return result
+		}
+	}
+	chain := newStackChain(it.StatusPRs, stack.Registry, integration)
+	if problem := chain.problemThrough(entry.Sequence - 1); problem != "" {
+		result.Problem = problem
+		return result
+	}
+	result.Target, result.Problem = chain.permittedTarget(entry.Sequence, nil)
+	return result
+}
+
+// stackSubject finds the stack and entry a pull request's stack evaluation
+// concerns: the stack its declaration names, or else the readable stack that
+// enrolls its governing issue (an active one first).
+func stackSubject(it *ghItem, env stackEnvironment) (*configuredStack, stackRegistryEntry, bool) {
+	dependency, _, _ := parseStackDependency(it.Body)
+	maintenance, _, _ := parseStackMaintenance(it.Body)
+	if dependency != nil || maintenance != nil {
+		program := 0
+		if dependency != nil {
+			program = dependency.ProgramIssue
+		} else {
+			program = maintenance.ProgramIssue
+		}
+		stack := env.stack(program)
+		if stack == nil || stack.Registry == nil {
+			return stack, stackRegistryEntry{}, stack != nil
+		}
+		entry, ok := stackEntryForStatus(it, stack.Registry)
+		return stack, entry, ok
+	}
+	for _, state := range []string{stackActive, stackSuspended} {
+		for i := range env.Stacks {
+			stack := &env.Stacks[i]
+			if stack.Config.State != state || stack.Registry == nil {
+				continue
+			}
+			if entry, ok := stackEntryForStatus(it, stack.Registry); ok {
+				return stack, entry, true
+			}
+		}
+	}
+	return nil, stackRegistryEntry{}, false
+}
+
+// activeEnrollments lists the active stacks whose valid registry enrolls
+// issue. A governing issue may belong to at most one active stack (#224 D3).
+func activeEnrollments(env stackEnvironment, issue int) []int {
+	var stacks []int
+	for _, stack := range env.Stacks {
+		if stack.Config.State != stackActive || stack.Registry == nil {
+			continue
+		}
+		if _, ok := stackRegistryEntries(stack.Registry)[issue]; ok {
+			stacks = append(stacks, stack.Config.RegistryIssue)
+		}
+	}
+	return stacks
+}
+
 func validateStackDeclaration(it *ghItem, host, repository, integration, release string, governing []ghClosingIssue) stackValidation {
-	_, dependencyPresent, dependencyErr := parseStackDependency(it.Body)
+	dependency, dependencyPresent, dependencyErr := parseStackDependency(it.Body)
 	maintenance, maintenancePresent, maintenanceErr := parseStackMaintenance(it.Body)
 	result := stackValidation{Present: dependencyPresent || maintenancePresent, Maintenance: maintenancePresent}
 	fail := func(problem string) stackValidation {
@@ -289,149 +632,220 @@ func validateStackDeclaration(it *ghItem, host, repository, integration, release
 	if maintenanceErr != nil {
 		return fail(maintenanceErr.Error())
 	}
-	authorizedRepository := host == authorizedStackHost && repository == authorizedStackRepository
-	if result.Present && !authorizedRepository {
-		return fail("the #192 stack exception is not authorized for this GitHub host and repository")
-	}
-	if !authorizedRepository {
+	env := resolveStacks(it, repository, integration, release)
+	if !env.Configured {
+		if result.Present {
+			return fail("stacked pull requests are not enabled: this project's configuration lists no stacks (E12)")
+		}
 		return result
 	}
-	if !it.StackRegistryFetched {
+	if env.Problem != "" {
 		if result.Present {
-			return fail("the Workflow Owner registry on issue #192 was not read")
+			return fail(env.Problem)
 		}
 		result.Unknown = true
-		result.Problem = "the Workflow Owner registry on issue #192 could not be read"
+		result.Problem = env.Problem
 		return result
 	}
-	record := latestStackRegistry(it.StackRegistryComments)
-	result.RegistryURL = record.URL
-	if record.Registry == nil {
-		if result.Present {
-			return fail(record.Problem)
+
+	stack, entry, enrolled := stackSubject(it, env)
+	if result.Present {
+		program := 0
+		if dependency != nil {
+			program = dependency.ProgramIssue
+		} else {
+			program = maintenance.ProgramIssue
 		}
-		result.Unknown = true
-		result.Problem = record.Problem
-		return result
-	}
-	registry := record.Registry
-	if err := validateStackRegistry(registry, host, repository, integration, release); err != nil {
-		if result.Present {
-			return fail(err.Error())
+		if stack == nil {
+			return fail(fmt.Sprintf("the declared program_issue #%d is not a configured stack (E12)", program))
 		}
-		result.Unknown = true
-		result.Problem = err.Error()
-		return result
-	}
-	entries := stackRegistryEntries(registry)
-	entry, enrolled := stackEntryForStatus(it, registry)
-	candidate := result.Present || enrolled
-	if !candidate {
+	} else if !enrolled || stack.Config.State != stackActive {
+		// An undeclared PR is a stack candidate only when an active stack
+		// enrolls its governing issue. An unreadable active registry leaves
+		// membership unknown.
+		for _, s := range env.Stacks {
+			if s.Config.State == stackActive && s.Registry == nil {
+				result.Unknown = true
+				result.Problem = s.Problem
+				return result
+			}
+		}
 		return result
 	}
 	result.Present = true
-	if !dependencyPresent && !maintenancePresent {
-		return fail("a registered #192 feature or maintenance pull request must include its required stack declaration")
+	result.RegistryIssue = stack.Config.RegistryIssue
+	result.RegistryURL = stack.Record.URL
+	switch {
+	case stack.Config.State == stackCompleted:
+		return fail(stack.label() + " is completed; a completed stack grants no stack destination")
+	case stack.Registry == nil:
+		return fail(stack.Problem)
 	}
-	if it.isPullRequest() == false || declaredKind(it.Body) != kindImplementation {
-		return fail("a stack feature or maintenance pull request must declare kind implementation")
+	if !dependencyPresent && !maintenancePresent {
+		return fail(fmt.Sprintf("a pull request for an issue enrolled in %s must include its required stack declaration", stack.label()))
+	}
+	if stack.Config.State == stackActive {
+		issue := entry.Issue
+		switch {
+		case dependency != nil:
+			if issues := governingIssueNumbers(it.Body); len(issues) == 1 {
+				issue = issues[0]
+			}
+		case maintenance != nil:
+			issue = maintenance.EntryIssue
+		}
+		if problem := activeMembershipProblem(env, stack, issue); problem != "" {
+			return fail(problem)
+		}
+	}
+	validEntry, problem := validateStackSubject(it, stack, dependency, maintenance, integration, governing)
+	if stack.Config.State == stackSuspended {
+		if problem != "" {
+			return fail(fmt.Sprintf("%s is suspended, and its declaration does not match its registry as recorded: %s", stack.label(), problem))
+		}
+		result.Historical = true
+		result.Entry = &validEntry
+		return fail(fmt.Sprintf("%s is suspended: the declaration matches its registry as recorded, but a suspended stack grants no stack destination", stack.label()))
+	}
+	if problem != "" {
+		return fail(problem)
+	}
+	result.Valid = true
+	result.Entry = &validEntry
+	return result
+}
+
+// activeMembershipProblem reports why issue cannot take a destination in
+// stack: it is enrolled in another active stack too, or whether it is cannot
+// be known because another active stack's registry is unresolved (not read,
+// no counted record, malformed, or invalid). Either fails closed: a governing
+// issue may belong to only one active stack (#224 D3).
+func activeMembershipProblem(env stackEnvironment, stack *configuredStack, issue int) string {
+	if active := activeEnrollments(env, issue); len(active) > 1 {
+		return fmt.Sprintf("issue #%d is enrolled in more than one active stack (%s); a governing issue may belong to only one", issue, stackList(active))
+	}
+	for _, other := range env.Stacks {
+		if other.Config.RegistryIssue == stack.Config.RegistryIssue || other.Config.State != stackActive || other.Registry != nil {
+			continue
+		}
+		return fmt.Sprintf("whether issue #%d is also enrolled in active %s is unknown (%s); a governing issue may belong to only one active stack, so no stack destination is granted",
+			issue, other.label(), other.Problem)
+	}
+	return ""
+}
+
+func stackList(issues []int) string {
+	parts := make([]string, len(issues))
+	for i, issue := range issues {
+		parts[i] = fmt.Sprintf("#%d", issue)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// validateStackSubject applies the feature or maintenance rules of one
+// stack to the status subject. It returns the subject's registry entry, or
+// why the subject does not satisfy them.
+func validateStackSubject(it *ghItem, stack *configuredStack, dependency *stackDependency, maintenance *stackMaintenance,
+	integration string, governing []ghClosingIssue) (stackRegistryEntry, string) {
+	registry := stack.Registry
+	entries := stackRegistryEntries(registry)
+	if !it.isPullRequest() || declaredKind(it.Body) != kindImplementation {
+		return stackRegistryEntry{}, "a stack feature or maintenance pull request must declare kind implementation"
 	}
 	if !objectNamePattern.MatchString(it.BaseRefOid) {
-		return fail("the current target branch commit was not available from GitHub")
+		return stackRegistryEntry{}, "the current target branch commit was not available from GitHub"
 	}
 	chain := newStackChain(it.StatusPRs, registry, integration)
-	if dependencyPresent {
+	if dependency != nil {
 		issues := governingIssueNumbers(it.Body)
 		if len(issues) != 1 {
-			return fail("a stack feature pull request must name exactly one governing feature issue")
+			return stackRegistryEntry{}, "a stack feature pull request must name exactly one governing feature issue"
 		}
-		registeredEntry, ok := entries[issues[0]]
+		entry, ok := entries[issues[0]]
 		if !ok {
-			return fail(fmt.Sprintf("governing issue #%d is not enrolled in the #192 registry", issues[0]))
+			return stackRegistryEntry{}, fmt.Sprintf("governing issue #%d is not enrolled in %s", issues[0], stack.label())
 		}
-		entry = registeredEntry
-		if problem := stackPrerequisitePRProblem(entry); problem != "" {
-			return fail(problem)
+		if problem := stackPrerequisitePRProblem(registry, entry); problem != "" {
+			return entry, problem
 		}
 		// The subject is judged by the same feature rule as its predecessors.
 		chain.features[entry.Sequence] = stackFactsFromItem(it)
 		if problem := chain.problemThrough(entry.Sequence); problem != "" {
-			return fail(problem)
+			return entry, problem
 		}
-	} else {
-		if maintenance.GarageStack != 1 || maintenance.ProgramIssue != stackProgramIssue {
-			return fail("Stack maintenance must declare garage_stack: 1 and program_issue: 192")
+		return entry, ""
+	}
+	if maintenance.GarageStack != registry.GarageStack || maintenance.ProgramIssue != registry.ProgramIssue {
+		return stackRegistryEntry{}, fmt.Sprintf("Stack maintenance must declare garage_stack: %d and program_issue: %d",
+			registry.GarageStack, registry.ProgramIssue)
+	}
+	entry, ok := entries[maintenance.EntryIssue]
+	if !ok {
+		return stackRegistryEntry{}, fmt.Sprintf("maintenance entry issue #%d is not enrolled in %s", maintenance.EntryIssue, stack.label())
+	}
+	if problem := stackPrerequisitePRProblem(registry, entry); problem != "" {
+		return entry, problem
+	}
+	issues := governingIssueNumbers(it.Body)
+	if len(issues) != 1 || issues[0] != entry.Issue {
+		return entry, fmt.Sprintf("maintenance must govern only its registered issue #%d", entry.Issue)
+	}
+	if maintenance.TargetBranch != entry.Branch || it.BaseRefName != entry.Branch {
+		return entry, fmt.Sprintf("maintenance target must be registered branch %s", entry.Branch)
+	}
+	if problem := chain.refOwnerProblem("the maintenance PR", "base", it.BaseRefName, it.BaseRepository.name()); problem != "" {
+		return entry, problem
+	}
+	prefix := stackMaintenancePrefix(registry.ProgramIssue)
+	if !validStackBranch(it.HeadRefName) || !strings.HasPrefix(it.HeadRefName, prefix) ||
+		len(it.HeadRefName) == len(prefix) || containsStackBranch(registry.Entries, it.HeadRefName) {
+		return entry, fmt.Sprintf("maintenance must use a temporary %s... branch", prefix)
+	}
+	propagation := false
+	switch maintenance.Purpose {
+	case "correction":
+		if maintenance.Upstream != entry.Branch || maintenance.UpstreamPR != 0 {
+			return entry, "a correction maintenance PR must use its registered target as upstream and no upstream PR"
 		}
-		var ok bool
-		entry, ok = entries[maintenance.EntryIssue]
-		if !ok {
-			return fail(fmt.Sprintf("maintenance entry issue #%d is not enrolled in the #192 registry", maintenance.EntryIssue))
+		if problem := validateStackCorrection(governing, entry.Issue, maintenance.CorrectionRecord, maintenance.Agent2Disposition); problem != "" {
+			return entry, problem
 		}
-		if problem := stackPrerequisitePRProblem(entry); problem != "" {
-			return fail(problem)
-		}
-		issues := governingIssueNumbers(it.Body)
-		if len(issues) != 1 || issues[0] != entry.Issue {
-			return fail(fmt.Sprintf("maintenance must govern only its registered issue #%d", entry.Issue))
-		}
-		if maintenance.TargetBranch != entry.Branch || it.BaseRefName != entry.Branch {
-			return fail(fmt.Sprintf("maintenance target must be registered branch %s", entry.Branch))
-		}
-		if problem := chain.refOwnerProblem("the maintenance PR", "base", it.BaseRefName, it.BaseRepository.name()); problem != "" {
-			return fail(problem)
-		}
-		if !validStackBranch(it.HeadRefName) || !stackMaintenanceBranchPattern.MatchString(it.HeadRefName) ||
-			containsStackBranch(registry.Entries, it.HeadRefName) {
-			return fail("maintenance must use a temporary maintenance/stack-192 branch")
-		}
-		propagation := false
-		switch maintenance.Purpose {
-		case "correction":
-			if maintenance.Upstream != entry.Branch || maintenance.UpstreamPR != 0 {
-				return fail("a correction maintenance PR must use its registered target as upstream and no upstream PR")
+	case "synchronize":
+		switch maintenance.Upstream {
+		case integration:
+			if maintenance.UpstreamPR != 0 {
+				return entry, "a synchronization from the integration branch must not name an upstream PR"
 			}
-			if problem := validateStackCorrection(governing, entry.Issue, maintenance.CorrectionRecord, maintenance.Agent2Disposition); problem != "" {
-				return fail(problem)
+		case entry.DirectPrerequisite.Branch:
+			if maintenance.UpstreamPR != entry.DirectPrerequisite.pullRequestNumber() {
+				return entry, "dependent propagation must name the registered direct-prerequisite PR"
 			}
-		case "synchronize":
-			switch maintenance.Upstream {
-			case integration:
-				if maintenance.UpstreamPR != 0 {
-					return fail("a staging synchronization must not name an upstream PR")
-				}
-			case entry.DirectPrerequisite.Branch:
-				if maintenance.UpstreamPR != entry.DirectPrerequisite.pullRequestNumber() {
-					return fail("dependent propagation must name the registered direct-prerequisite PR")
-				}
-				propagation = true
-			default:
-				return fail("synchronization upstream must be staging or the direct-prerequisite branch")
-			}
-			if maintenance.CorrectionRecord != "" || maintenance.Agent2Disposition != "" {
-				return fail("a synchronization must not include correction evidence links")
-			}
+			propagation = true
 		default:
-			return fail("Stack maintenance purpose must be correction or synchronize")
+			return entry, "synchronization upstream must be the integration branch or the direct-prerequisite branch"
 		}
-		// Maintenance reuses feature-chain validation for every predecessor of
-		// its entry, in addition to its own target and upstream requirements.
-		if problem := chain.problemThrough(entry.Sequence - 1); problem != "" {
-			return fail(problem)
+		if maintenance.CorrectionRecord != "" || maintenance.Agent2Disposition != "" {
+			return entry, "a synchronization must not include correction evidence links"
 		}
-		if propagation {
-			upstream := chain.features[entry.Sequence-1]
-			if !upstream.Read || upstream.Number != maintenance.UpstreamPR || upstream.HeadRefName != maintenance.Upstream {
-				return fail("the propagation upstream PR is not the registered direct prerequisite")
-			}
-			if problem := chain.refOwnerProblem("the propagation upstream PR", "head",
-				upstream.HeadRefName, upstream.HeadRepository); problem != "" {
-				return fail(problem)
-			}
+	default:
+		return entry, "Stack maintenance purpose must be correction or synchronize"
+	}
+	// Maintenance reuses feature-chain validation for every predecessor of
+	// its entry, in addition to its own target and upstream requirements.
+	if problem := chain.problemThrough(entry.Sequence - 1); problem != "" {
+		return entry, problem
+	}
+	if propagation {
+		upstream := chain.features[entry.Sequence-1]
+		if !upstream.Read || upstream.Number != maintenance.UpstreamPR || upstream.HeadRefName != maintenance.Upstream {
+			return entry, "the propagation upstream PR is not the registered direct prerequisite"
+		}
+		if problem := chain.refOwnerProblem("the propagation upstream PR", "head",
+			upstream.HeadRefName, upstream.HeadRepository); problem != "" {
+			return entry, problem
 		}
 	}
-	result.Valid = true
-	result.Entry = &entry
-	return result
+	return entry, ""
 }
 
 func stackRegistryEntries(registry *stackRegistry) map[int]stackRegistryEntry {
@@ -440,20 +854,6 @@ func stackRegistryEntries(registry *stackRegistry) map[int]stackRegistryEntry {
 		entries[entry.Issue] = entry
 	}
 	return entries
-}
-
-func stackRegistryForStatus(it *ghItem, host, repository, integration, release string) (*stackRegistry, string, string) {
-	if !it.StackRegistryFetched {
-		return nil, "", "the Workflow Owner registry on issue #192 was not read"
-	}
-	record := latestStackRegistry(it.StackRegistryComments)
-	if record.Registry == nil {
-		return nil, record.URL, record.Problem
-	}
-	if err := validateStackRegistry(record.Registry, host, repository, integration, release); err != nil {
-		return nil, record.URL, err.Error()
-	}
-	return record.Registry, record.URL, ""
 }
 
 func stackEntryForStatus(it *ghItem, registry *stackRegistry) (stackRegistryEntry, bool) {
@@ -558,8 +958,10 @@ type stackChain struct {
 func newStackChain(prs map[int]ghStatusPR, registry *stackRegistry, integration string) stackChain {
 	chain := stackChain{
 		registry: registry, integration: integration,
-		prerequisite: stackFactsFromStatusPR(prs, registry.PrerequisiteChangePR),
-		features:     make(map[int]stackFeatureFacts, len(registry.Entries)),
+		features: make(map[int]stackFeatureFacts, len(registry.Entries)),
+	}
+	if registry.PrerequisiteChangePR > 0 {
+		chain.prerequisite = stackFactsFromStatusPR(prs, registry.PrerequisiteChangePR)
 	}
 	for i := 1; i < len(registry.Entries); i++ {
 		if number := registry.Entries[i].DirectPrerequisite.pullRequestNumber(); number > 0 {
@@ -577,10 +979,14 @@ func (c stackChain) label(sequence int) string {
 	return fmt.Sprintf("the feature PR for registered issue #%d", entry.Issue)
 }
 
-// prerequisiteProblem checks the #196 prerequisite-change PR: merged into E1,
-// governing only issue #196.
+// prerequisiteProblem checks the historical #192 stack's prerequisite-change
+// PR: merged into E1, governing only issue #196. A current-format stack has no
+// prerequisite-change PR; its first entry starts at the integration branch.
 func (c stackChain) prerequisiteProblem() string {
 	number := c.registry.PrerequisiteChangePR
+	if number == 0 && !c.registry.legacy() {
+		return ""
+	}
 	merged, problem := c.prerequisite.mergeState()
 	switch {
 	case problem != "":
@@ -589,7 +995,7 @@ func (c stackChain) prerequisiteProblem() string {
 		return fmt.Sprintf("prerequisite-change PR #%d is not merged", number)
 	case c.prerequisite.BaseRefName != c.integration:
 		return fmt.Sprintf("prerequisite-change PR #%d was merged into %s, not E1", number, c.prerequisite.BaseRefName)
-	case !hasOnlyGoverningIssue(c.prerequisite.Body, stackPrerequisiteChangeIssue):
+	case !hasOnlyGoverningIssue(c.prerequisite.Body, legacyStackPrerequisiteChangeIssue):
 		return fmt.Sprintf("prerequisite-change PR #%d must govern only issue #196", number)
 	}
 	return c.refOwnerProblem(fmt.Sprintf("prerequisite-change PR #%d", number), "base",
@@ -606,7 +1012,7 @@ func (c stackChain) permittedTarget(sequence int, at *time.Time) (string, string
 	if problem := c.prerequisiteProblem(); problem != "" {
 		return "", problem
 	}
-	if at != nil && !c.prerequisite.MergedAt.Before(*at) {
+	if at != nil && c.registry.PrerequisiteChangePR > 0 && !c.prerequisite.MergedAt.Before(*at) {
 		return "", fmt.Sprintf("%s was not merged after prerequisite-change PR #%d, or their merge times cannot be ordered",
 			c.label(sequence), c.registry.PrerequisiteChangePR)
 	}
@@ -638,7 +1044,12 @@ func (c stackChain) permittedTarget(sequence int, at *time.Time) (string, string
 	return c.integration, ""
 }
 
-func stackPrerequisitePRProblem(entry stackRegistryEntry) string {
+func stackPrerequisitePRProblem(registry *stackRegistry, entry stackRegistryEntry) string {
+	if entry.Sequence == 1 && !registry.legacy() {
+		// A current-format stack's first entry depends on the integration
+		// branch itself, not on a pull request.
+		return ""
+	}
 	if entry.DirectPrerequisite.pullRequestNumber() < 1 {
 		return fmt.Sprintf("registry entry #%d has no direct-prerequisite PR; the Workflow Owner must register the existing predecessor PR before this entry can use the stack exception", entry.Issue)
 	}
@@ -656,7 +1067,7 @@ func stackPrerequisitePRProblem(entry stackRegistryEntry) string {
 // what the body said at merge time.
 func (c stackChain) featureProblem(sequence int) string {
 	entry := c.registry.Entries[sequence-1]
-	if problem := stackPrerequisitePRProblem(entry); problem != "" {
+	if problem := stackPrerequisitePRProblem(c.registry, entry); problem != "" {
 		return problem
 	}
 	facts := c.features[sequence]
@@ -687,8 +1098,9 @@ func (c stackChain) featureProblem(sequence int) string {
 	if err != nil || maintenanceErr != nil || !present || maintenancePresent || dependency == nil {
 		return fmt.Sprintf("%s must include exactly its required Stack dependency declaration", label)
 	}
-	if dependency.GarageStack != 1 || dependency.ProgramIssue != stackProgramIssue {
-		return fmt.Sprintf("%s: Stack dependency must declare garage_stack: 1 and program_issue: 192", label)
+	if dependency.GarageStack != c.registry.GarageStack || dependency.ProgramIssue != c.registry.ProgramIssue {
+		return fmt.Sprintf("%s: Stack dependency must declare garage_stack: %d and program_issue: %d",
+			label, c.registry.GarageStack, c.registry.ProgramIssue)
 	}
 	if dependency.Sequence != entry.Sequence ||
 		dependency.DirectPrerequisiteIssue != entry.DirectPrerequisite.Issue ||

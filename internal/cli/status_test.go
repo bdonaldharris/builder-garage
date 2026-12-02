@@ -49,7 +49,7 @@ func fixtureGH(t *testing.T, data []byte) ghRunner {
 func loadFixtureItem(t *testing.T, data []byte) *ghItem {
 	t.Helper()
 	item, err := fetchStatusItem(context.Background(), fixtureGH(t, data),
-		ghRepository{Host: "github.com", Owner: "o", Name: "r"}, 1)
+		ghRepository{Host: "github.com", Owner: "o", Name: "r"}, 1, stackReadPlan{})
 	if err != nil {
 		t.Fatalf("fetchStatusItem: %v", err)
 	}
@@ -376,7 +376,7 @@ func TestReadOnlyGHRefusesEverythingButAQuery(t *testing.T) {
 	_, err := fetchStatusItem(context.Background(), func(_ context.Context, args ...string) ([]byte, []byte, error) {
 		sent = args
 		return fixtureBytes(t, "pr46"), nil, nil
-	}, ghRepository{Host: "github.com", Owner: "o", Name: "r"}, 46)
+	}, ghRepository{Host: "github.com", Owner: "o", Name: "r"}, 46, stackReadPlan{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +404,7 @@ func TestFetchStatusItemErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := fetchStatusItem(context.Background(), func(context.Context, ...string) ([]byte, []byte, error) {
 				return []byte(tc.stdout), []byte(tc.stderr), tc.err
-			}, repo, 1)
+			}, repo, 1, stackReadPlan{})
 			var unavailable ghUnavailable
 			if !errors.As(err, &unavailable) || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want ghUnavailable containing %q", err, tc.want)
@@ -415,7 +415,7 @@ func TestFetchStatusItemErrors(t *testing.T) {
 	notFound := `{"data":{"repository":{"issueOrPullRequest":null}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an issue or pull request with the number of 9."}]}`
 	_, err := fetchStatusItem(context.Background(), func(context.Context, ...string) ([]byte, []byte, error) {
 		return []byte(notFound), []byte("gh: Could not resolve"), errors.New("exit status 1")
-	}, repo, 9)
+	}, repo, 9, stackReadPlan{})
 	if !errors.Is(err, errStatusNotFound) {
 		t.Fatalf("error = %v, want errStatusNotFound", err)
 	}
@@ -666,23 +666,23 @@ func TestRunStatusDoesNotRecomputeInAPartialClone(t *testing.T) {
 
 func TestMergeStatusReferenceIssuesSeparatesRegistry(t *testing.T) {
 	registry := ghComment{URL: "registry"}
-	item := &ghItem{StackRegistryFetched: true, StackRegistryComments: []ghComment{registry}}
+	item := &ghItem{StackRegistries: map[int]stackRegistryRead{legacyStackProgramIssue: {Fetched: true, Comments: []ghComment{registry}}}}
 	issues := []ghClosingIssue{
-		{Number: stackProgramIssue, Comments: ghComments{Nodes: []ghComment{{URL: "issue-192"}}}},
+		{Number: legacyStackProgramIssue, Comments: ghComments{Nodes: []ghComment{{URL: "issue-192"}}}},
 		{Number: 302, Comments: ghComments{Nodes: []ghComment{{URL: "issue-302"}}}},
 	}
 
 	mergeStatusReferenceIssues(item, issues, map[int]bool{302: true})
-	if !item.StackRegistryFetched || len(item.StackRegistryComments) != 1 || item.StackRegistryComments[0].URL != "registry" {
+	if read := item.StackRegistries[legacyStackProgramIssue]; !read.Fetched || len(read.Comments) != 1 || read.Comments[0].URL != "registry" {
 		t.Fatalf("primary registry evidence was not retained separately: %+v", item)
 	}
 	if len(item.BodyIssues) != 1 || item.BodyIssues[0].Number != 302 {
 		t.Fatalf("body governing issues = %+v, want only issue 302", item.BodyIssues)
 	}
 
-	item = &ghItem{StackRegistryFetched: true, StackRegistryComments: []ghComment{registry}}
-	mergeStatusReferenceIssues(item, issues, map[int]bool{stackProgramIssue: true})
-	if len(item.BodyIssues) != 1 || item.BodyIssues[0].Number != stackProgramIssue {
+	item = &ghItem{StackRegistries: map[int]stackRegistryRead{legacyStackProgramIssue: {Fetched: true, Comments: []ghComment{registry}}}}
+	mergeStatusReferenceIssues(item, issues, map[int]bool{legacyStackProgramIssue: true})
+	if len(item.BodyIssues) != 1 || item.BodyIssues[0].Number != legacyStackProgramIssue {
 		t.Fatalf("named #192 issue was not preserved: %+v", item.BodyIssues)
 	}
 }
@@ -715,4 +715,105 @@ func TestPartialCloneReason(t *testing.T) {
 			}
 		})
 	}
+}
+
+// fixedEnv returns a Getenv that reports only the given variables.
+func fixedEnv(vars map[string]string) func(string) string {
+	return func(key string) string { return vars[key] }
+}
+
+func TestGithubRepositorySupportedForgeHosts(t *testing.T) {
+	for _, tc := range []struct {
+		name, origin, ghHost string
+		wantHost             string // "" means refused as an unsupported forge host
+	}{
+		{"github.com https", "https://github.com/o/r.git", "", "github.com"},
+		{"github.com scp-like", "git@github.com:o/r.git", "", "github.com"},
+		{"github.com upper case", "https://GitHub.com/O/R.git", "", "github.com"},
+		{"github.com with GH_HOST set elsewhere", "https://github.com/o/r.git", "ghe.example.com", "github.com"},
+		{"gitlab.com refused", "https://gitlab.com/o/r.git", "", ""},
+		{"bitbucket scp-like refused", "git@bitbucket.org:o/r.git", "", ""},
+		{"enterprise host without GH_HOST refused", "https://ghe.example.com/o/r.git", "", ""},
+		{"enterprise host with other GH_HOST refused", "https://ghe.example.com/o/r.git", "ghe.other.example", ""},
+		{"enterprise host named by GH_HOST", "https://ghe.example.com/o/r.git", "ghe.example.com", "ghe.example.com"},
+		{"GH_HOST case, scheme, port, and space ignored", "git@GHE.example.com:o/r.git", " https://ghe.EXAMPLE.com:8443/ ", "ghe.example.com"},
+		{"GH_HOST with port matches", "ssh://git@ghe.example.com:2222/o/r.git", "ghe.example.com:443", "ghe.example.com"},
+		{"blank GH_HOST", "https://ghe.example.com/o/r.git", "   ", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			git := func(context.Context, string, ...string) ([]byte, error) { return []byte(tc.origin + "\n"), nil }
+			repo, err := githubRepository(context.Background(), "unused", git, fixedEnv(map[string]string{"GH_HOST": tc.ghHost}))
+			if tc.wantHost == "" {
+				if !errors.Is(err, errUnsupportedForgeHost) {
+					t.Fatalf("githubRepository(%q) = %+v, %v; want errUnsupportedForgeHost", tc.origin, repo, err)
+				}
+				assertNotContains(t, err.Error(), "authenticat", "gh auth")
+				return
+			}
+			if err != nil || repo.Host != tc.wantHost || repo.Owner != "o" || repo.Name != "r" {
+				t.Fatalf("githubRepository(%q) = %+v, %v; want host %s, o/r", tc.origin, repo, err, tc.wantHost)
+			}
+		})
+	}
+}
+
+func TestGithubRepositoryWithoutGetenvReadsGitHubOnly(t *testing.T) {
+	gitFor := func(origin string) gitRunner {
+		return func(context.Context, string, ...string) ([]byte, error) { return []byte(origin), nil }
+	}
+	if _, err := githubRepository(context.Background(), "unused", gitFor("https://github.com/o/r.git"), nil); err != nil {
+		t.Fatalf("github.com with nil getenv: %v", err)
+	}
+	if _, err := githubRepository(context.Background(), "unused", gitFor("https://ghe.example.com/o/r.git"), nil); !errors.Is(err, errUnsupportedForgeHost) {
+		t.Fatalf("enterprise host with nil getenv: %v, want errUnsupportedForgeHost", err)
+	}
+}
+
+func TestRunStatusRefusesUnsupportedForgeHostBeforeRunningGH(t *testing.T) {
+	dir := newGitRepo(t, "https://gitlab.com/o/r.git")
+	isolateUserCache(t)
+	called := false
+	gh := func(context.Context, ...string) ([]byte, []byte, error) { called = true; return nil, nil, nil }
+	env := statusTestEnv(t, dir, gh)
+	env.Getenv = fixedEnv(nil)
+
+	var out bytes.Buffer
+	err := runStatus(context.Background(), 1, env, &out)
+	if !errors.Is(err, errGitHubNotConsulted) {
+		t.Fatalf("error = %v, want errGitHubNotConsulted", err)
+	}
+	if called {
+		t.Error("gh was run for an unsupported forge host")
+	}
+	text := out.String()
+	assertContains(t, text,
+		"GITHUB WAS NOT CONSULTED: not a supported integrated forge: the origin host gitlab.com is not github.com or the GitHub Enterprise Server host named by GH_HOST.",
+		"No workflow state and no eligible action are reported")
+	assertNotContains(t, text, "gh auth login", "not authenticated", "Gates for", "Next eligible action")
+}
+
+func TestRunStatusReadsTheEnterpriseHostNamedByGHHost(t *testing.T) {
+	dir := newGitRepo(t, "git@ghe.example.com:o/r.git")
+	isolateUserCache(t)
+	var hostname string
+	gh := func(_ context.Context, args ...string) ([]byte, []byte, error) {
+		for i, a := range args {
+			if a == "--hostname" && i+1 < len(args) {
+				hostname = args[i+1]
+			}
+		}
+		return nil, nil, exec.ErrNotFound
+	}
+	env := statusTestEnv(t, dir, gh)
+	env.Getenv = fixedEnv(map[string]string{"GH_HOST": "ghe.example.com"})
+
+	var out bytes.Buffer
+	err := runStatus(context.Background(), 1, env, &out)
+	if !errors.Is(err, errGitHubNotConsulted) {
+		t.Fatalf("error = %v, want errGitHubNotConsulted from the stubbed gh", err)
+	}
+	if hostname != "ghe.example.com" {
+		t.Fatalf("gh --hostname = %q, want ghe.example.com", hostname)
+	}
+	assertContains(t, out.String(), "GITHUB WAS NOT CONSULTED: the gh command is not installed.")
 }

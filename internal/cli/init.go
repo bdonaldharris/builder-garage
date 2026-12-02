@@ -105,6 +105,7 @@ type initFlags struct {
 	SmallCorrectionClassifier    string
 	InspectionConditions         []string
 	Manuals                      []string
+	Stacks                       []string
 	SkillTargets                 []string
 }
 
@@ -247,6 +248,7 @@ Value formats:
 	f.StringVar(&flags.SmallCorrectionClassifier, "small-correction-classifier", "", "who classifies a small correction, ROLE[:MEMBERS] (E8)")
 	f.StringArrayVar(&flags.InspectionConditions, "inspection-condition", nil, "an added user-facing inspection condition (E9; repeatable)")
 	f.StringArrayVar(&flags.Manuals, "manual", nil, "an adopted manual, NAME@VERSION (E10; repeatable)")
+	f.StringArrayVar(&flags.Stacks, "stack", nil, "a stacked-PR initiative, ISSUE:STATE:LOGIN[,LOGIN...] (E12; repeatable; default: none, stacked pull requests disabled)")
 	f.StringVar(&flags.ReleaseBranch, "release-branch", "", "released branch for hotfix-designated issues; must differ from the integration branch (E11; default none)")
 	f.StringArrayVar(&flags.SkillTargets, "skill-target", nil, "a skill-install target, HARNESS@VERSION@YYYY-MM-DD (tooling; repeatable)")
 
@@ -410,6 +412,17 @@ func configFromFlags(f initFlags, changed func(string) bool) (projectConfig, err
 			g.Manuals = append(g.Manuals, m)
 		}
 		pc.Guidance = g
+	}
+	if changed("stack") {
+		list := make([]stackConfig, 0, len(f.Stacks))
+		for _, v := range f.Stacks {
+			s, err := parseStack(v)
+			if err != nil {
+				fail("--stack %q: %v", v, err)
+			}
+			list = append(list, s)
+		}
+		pc.Stacks = &list
 	}
 	if changed("skill-target") {
 		list := make([]skillTarget, 0, len(f.SkillTargets))

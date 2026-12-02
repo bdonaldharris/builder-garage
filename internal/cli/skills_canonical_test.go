@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"path"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -8,10 +11,12 @@ import (
 )
 
 // canonicalRoles are the Technician roles of the canonical skills (#33
-// decision 3, #57 decision 2, #65 decision, #149 decision 4, #142 decision 1).
+// decision 3, #57 decision 2, #65 decision, #149 decision 4, #142 decision 1,
+// #218 decision D1 and follow-up item 1).
 var canonicalRoles = map[string]string{
 	"application-implementation-workflow": "implementer",
 	"engineering-discovery-workflow":      "discovery",
+	"implementation-knowledge-workflow":   "knowledge",
 	"implementation-readiness-workflow":   "readiness",
 	"independent-implementation-review":   "reviewer",
 	"integration-pr-review":               "implementer",
@@ -248,5 +253,221 @@ func TestHotfixSkillsShareOneHotfixSection(t *testing.T) {
 	}
 	if seen != len(hotfixSkills) {
 		t.Errorf("found %d of the %d hotfix skills", seen, len(hotfixSkills))
+	}
+}
+
+// stackSkills apply stacked pull requests (E12, #224). Each carries the same
+// section, so the stack rules have one wording wherever they are checked.
+var stackSkills = []string{
+	"application-implementation-workflow",
+	"independent-implementation-review",
+	"integration-pr-review",
+}
+
+const stackSectionStart = "# Stacked pull requests (E12)\n"
+
+func TestStackSkillsShareOneStackSection(t *testing.T) {
+	set, err := loadSkillSet(skills.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var section string
+	seen := 0
+	for _, s := range set {
+		text := string(findSkillFile(s.Files, skillEntryFile).Data)
+		start := strings.Index(text, stackSectionStart)
+		if !slices.Contains(stackSkills, s.Name) {
+			if start >= 0 {
+				t.Errorf("%s does not apply stacks, but carries the stack section", s.Name)
+			}
+			continue
+		}
+		seen++
+		if start < 0 {
+			t.Errorf("%s: no %q section", s.Name, strings.TrimSpace(stackSectionStart))
+			continue
+		}
+		end := strings.Index(text[start:], hotfixSectionEnd)
+		if end < 0 {
+			t.Errorf("%s: the stack section does not end with a rule", s.Name)
+			continue
+		}
+		got := text[start : start+end]
+		switch {
+		case section == "":
+			section = got
+		case got != section:
+			t.Errorf("%s: the stack section differs from the other stack skills'", s.Name)
+		}
+		for _, want := range []string{"| E12 stacked pull requests (`stacks`) |", "[WORKFLOW OWNER — STACK REGISTRY]",
+			"[WORKFLOW OWNER — STACK COMPLETION]"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not contain %q", s.Name, want)
+			}
+		}
+		for _, stale := range []string{"Scoped GitLab feature stack", "maintenance/stack-192", "the six"} {
+			if strings.Contains(text, stale) {
+				t.Errorf("%s still contains %q", s.Name, stale)
+			}
+		}
+	}
+	if seen != len(stackSkills) {
+		t.Errorf("found %d of the %d stack skills", seen, len(stackSkills))
+	}
+}
+
+// loopSkills govern the review–correction loop (#236, #205 D1–D10). Each
+// carries the same correction-loop investigation section, so the cycle
+// count, the fixed trigger, and the resumption rules have one wording.
+var loopSkills = []string{
+	"application-implementation-workflow",
+	"independent-implementation-review",
+	"integration-pr-review",
+}
+
+const loopSectionStart = "# Correction-loop investigation\n"
+
+func TestLoopSkillsShareOneInvestigationSection(t *testing.T) {
+	set, err := loadSkillSet(skills.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var section string
+	seen := 0
+	for _, s := range set {
+		text := string(findSkillFile(s.Files, skillEntryFile).Data)
+		start := strings.Index(text, loopSectionStart)
+		if !slices.Contains(loopSkills, s.Name) {
+			if start >= 0 {
+				t.Errorf("%s does not govern the correction loop, but carries its investigation section", s.Name)
+			}
+			continue
+		}
+		seen++
+		if start < 0 {
+			t.Errorf("%s: no %q section", s.Name, strings.TrimSpace(loopSectionStart))
+			continue
+		}
+		end := strings.Index(text[start:], hotfixSectionEnd)
+		if end < 0 {
+			t.Errorf("%s: the investigation section does not end with a rule", s.Name)
+			continue
+		}
+		got := text[start : start+end]
+		switch {
+		case section == "":
+			section = got
+		case got != section:
+			t.Errorf("%s: the investigation section differs from the other loop skills'", s.Name)
+		}
+		for _, want := range []string{
+			"fixed at three completed correction cycles",
+			"## Correction-loop investigation\n",
+			"[Correction-loop investigation](#correction-loop-investigation)",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s does not contain %q", s.Name, want)
+			}
+		}
+	}
+	if seen != len(loopSkills) {
+		t.Errorf("found %d of the %d loop skills", seen, len(loopSkills))
+	}
+}
+
+// Skills are installed into consumers' skill directories, away from this
+// repository. A relative link may therefore point only at another installed
+// skill file; a link into this repository's documents would be broken (#224).
+func TestEmbeddedSkillsLinkOnlyWithinTheSkillSet(t *testing.T) {
+	set, err := loadSkillSet(skills.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]bool{}
+	for _, s := range set {
+		for _, f := range s.Files {
+			files[s.Name+"/"+f.Path] = true
+		}
+	}
+	link := regexp.MustCompile(`\]\(([^)\s]+)\)`)
+	for _, s := range set {
+		for _, f := range s.Files {
+			if !strings.HasSuffix(f.Path, ".md") {
+				continue
+			}
+			for _, m := range link.FindAllStringSubmatch(string(f.Data), -1) {
+				target, _, _ := strings.Cut(m[1], "#")
+				if target == "" || strings.Contains(target, "://") || strings.HasPrefix(target, "mailto:") {
+					continue
+				}
+				resolved := path.Clean(path.Join(s.Name, path.Dir(f.Path), target))
+				if !files[resolved] {
+					t.Errorf("%s/%s links to %q, which is not an installed skill file", s.Name, f.Path, m[1])
+				}
+			}
+		}
+	}
+}
+
+// groundingSkills carry the shared evidence-grounding procedure (#218
+// decision D4, shared #217/#218 decision). Each carries the same section, so
+// the evidence categories and grounding requirements have one wording
+// wherever they are applied; a later documentation skill (#217) joins this
+// set unchanged.
+var groundingSkills = []string{
+	"implementation-knowledge-workflow",
+}
+
+const groundingSectionStart = "# Evidence grounding\n"
+
+func TestGroundingSkillsShareOneEvidenceGroundingSection(t *testing.T) {
+	set, err := loadSkillSet(skills.FS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var section string
+	seen := 0
+	for _, s := range set {
+		text := string(findSkillFile(s.Files, skillEntryFile).Data)
+		start := strings.Index(text, groundingSectionStart)
+		if !slices.Contains(groundingSkills, s.Name) {
+			if start >= 0 {
+				t.Errorf("%s does not apply evidence grounding, but carries the Evidence grounding section", s.Name)
+			}
+			continue
+		}
+		seen++
+		if start < 0 {
+			t.Errorf("%s: no %q section", s.Name, strings.TrimSpace(groundingSectionStart))
+			continue
+		}
+		end := strings.Index(text[start:], hotfixSectionEnd)
+		if end < 0 {
+			t.Errorf("%s: the Evidence grounding section does not end with a rule", s.Name)
+			continue
+		}
+		got := text[start : start+end]
+		switch {
+		case section == "":
+			section = got
+		case got != section:
+			t.Errorf("%s: the Evidence grounding section differs from the other grounding skills'", s.Name)
+		}
+		for _, want := range []string{"| **Intended** |", "| **Implemented** |", "| **Verified** |",
+			"| **Documented rationale** |", "| **Inference** |", "| **Unavailable** |",
+			"An independent review verdict is an asserted review disposition."} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: the Evidence grounding section does not contain %q", s.Name, want)
+			}
+		}
+		// The section is shared, so it names no skill or role that carries it.
+		for _, specific := range []string{"Implementation Knowledge", "implementation-knowledge", "knowledge Technician"} {
+			if strings.Contains(got, specific) {
+				t.Errorf("%s: the Evidence grounding section names %q; keep it free of any one skill", s.Name, specific)
+			}
+		}
+	}
+	if seen != len(groundingSkills) {
+		t.Errorf("found %d of the %d grounding skills", seen, len(groundingSkills))
 	}
 }

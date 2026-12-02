@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +30,7 @@ type projectConfig struct {
 	Tooling       *toolingConfig  `yaml:"tooling,omitempty"`
 }
 
-// projectChoices holds the extension points E1 to E11.
+// projectChoices holds the extension points E1 to E12.
 type projectChoices struct {
 	IntegrationBranch    *string            `yaml:"integration_branch,omitempty"`     // E1
 	PRReviewTriggers     *[]namedCondition  `yaml:"pr_review_triggers,omitempty"`     // E2
@@ -42,7 +43,38 @@ type projectChoices struct {
 	UserFacingInspection *inspectionChoice  `yaml:"user_facing_inspection,omitempty"` // E9
 	Guidance             *guidanceChoice    `yaml:"guidance,omitempty"`               // E10
 	ReleaseBranch        *string            `yaml:"release_branch,omitempty"`         // E11
+	Stacks               *[]stackConfig     `yaml:"stacks,omitempty"`                 // E12
 }
+
+// stackConfig declares one stacked-PR initiative (E12). The stack's registry
+// is the latest counted registry record on its registry issue, written by one
+// of its registry authorities. Configuration only locates and authorizes a
+// stack; the registry defines its entries.
+type stackConfig struct {
+	RegistryIssue       int      `yaml:"registry_issue"`
+	State               string   `yaml:"state"`
+	RegistryAuthorities []string `yaml:"registry_authorities"`
+}
+
+// The stack lifecycle states (E12). Only an active stack grants a stack
+// destination. A suspended stack's records stay readable as history; a
+// completed stack is not read.
+const (
+	stackActive    = "active"
+	stackSuspended = "suspended"
+	stackCompleted = "completed"
+)
+
+var stackStates = []string{stackActive, stackSuspended, stackCompleted}
+
+// maxReadStacks bounds the registries one status read includes: every
+// configured stack that is not completed. It keeps the primary status query
+// within GitHub's limits (#137).
+const maxReadStacks = 4
+
+// githubLoginPattern is GitHub's user-name form: alphanumerics and single
+// inner hyphens, at most 39 characters.
+var githubLoginPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}$`)
 
 // namedCondition is a named trigger with a description of when it applies.
 type namedCondition struct {
@@ -243,6 +275,9 @@ func validateConfig(cfg projectConfig) configProblems {
 			add("project.release_branch (E11) must differ from the integration branch, %q: a hotfix targets the released branch, not the integration branch", integration)
 		}
 	}
+	if pc.Stacks != nil {
+		checkStacks(&p, *pc.Stacks)
+	}
 	if pc.PRReviewTriggers != nil {
 		checkNamedConditions(&p, "project.pr_review_triggers (E2)", *pc.PRReviewTriggers)
 	}
@@ -438,6 +473,44 @@ func checkNamedConditions(p *configProblems, field string, list []namedCondition
 			*p = append(*p, fmt.Sprintf("%s: duplicate name %q", item, c.Name))
 		}
 		seen[c.Name] = true
+	}
+}
+
+// checkStacks validates the stacked-PR configuration (E12).
+func checkStacks(p *configProblems, stacks []stackConfig) {
+	add := func(format string, args ...any) { *p = append(*p, fmt.Sprintf(format, args...)) }
+	seen := map[int]bool{}
+	read := 0
+	for i, s := range stacks {
+		field := fmt.Sprintf("project.stacks[%d] (E12)", i)
+		if s.RegistryIssue < 1 {
+			add("%s.registry_issue must be a positive issue number", field)
+		} else if seen[s.RegistryIssue] {
+			add("%s.registry_issue: issue #%d is configured more than once", field, s.RegistryIssue)
+		}
+		seen[s.RegistryIssue] = true
+		if !slices.Contains(stackStates, s.State) {
+			add("%s.state must be %s, not %q", field, strings.Join(stackStates, ", "), s.State)
+		}
+		if s.State != stackCompleted {
+			read++
+		}
+		if len(s.RegistryAuthorities) == 0 {
+			add("%s.registry_authorities must list at least one GitHub login", field)
+		}
+		logins := map[string]bool{}
+		for j, login := range s.RegistryAuthorities {
+			item := fmt.Sprintf("%s.registry_authorities[%d]", field, j)
+			if !githubLoginPattern.MatchString(login) {
+				add("%s: %q is not a GitHub login", item, login)
+			} else if logins[strings.ToLower(login)] {
+				add("%s: %q is listed more than once", item, login)
+			}
+			logins[strings.ToLower(login)] = true
+		}
+	}
+	if read > maxReadStacks {
+		add("project.stacks (E12): %d stacks are active or suspended; at most %d may be, so that status can read them in one query; mark finished stacks completed", read, maxReadStacks)
 	}
 }
 

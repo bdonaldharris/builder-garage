@@ -32,6 +32,13 @@ READY | NOT READY
 
 - None identified during readiness.
 
+## Documentation Impact
+- <known documentation impact>
+
+—or—
+
+Documentation Impact: None identified.
+
 ## Validation Plan
 - ...
 

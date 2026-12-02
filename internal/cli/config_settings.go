@@ -59,7 +59,10 @@ type configOption struct {
 
 	// get returns the configured value in the flag's format, one entry per
 	// list item, or nil when the option is not set.
-	get    func(*projectConfig) []string
+	get func(*projectConfig) []string
+	// keys returns, for a list, the name remove takes for each item, in
+	// the order get returns the items.
+	keys   func(*projectConfig) []string
 	set    func(c *projectConfig, value string) error
 	unset  func(*projectConfig)
 	add    func(c *projectConfig, value string) error
@@ -461,6 +464,35 @@ var configSettings = []configSetting{
 		}},
 	},
 	{
+		path:  []string{"project", "stacks"},
+		label: "Stacked pull requests",
+		get:   func(c *projectConfig) any { return present(proj(c).Stacks) },
+		set:   func(d, s *projectConfig) { projectOf(d).Stacks = projectOf(s).Stacks },
+		options: []configOption{listOption(
+			"stack", "ISSUE:STATE:LOGIN[,LOGIN...]",
+			"a stacked-PR initiative: its registry issue, its state (active, suspended, or completed), and the GitHub logins whose registry records count",
+			"ISSUE", "project.stacks",
+			listSpec[stackConfig]{
+				read: func(c *projectConfig) []stackConfig {
+					if s := proj(c).Stacks; s != nil {
+						return *s
+					}
+					return nil
+				},
+				write: func(c *projectConfig, list []stackConfig) {
+					if len(list) == 0 {
+						projectOf(c).Stacks = nil
+						return
+					}
+					projectOf(c).Stacks = &list
+				},
+				format: formatStack,
+				parse:  parseStack,
+				key:    func(s stackConfig) string { return strconv.Itoa(s.RegistryIssue) },
+			},
+		)},
+	},
+	{
 		path:  []string{"tooling", "skill_targets"},
 		label: "Skills installed for",
 		get: func(c *projectConfig) any {
@@ -592,6 +624,13 @@ func listOption[T any](name, format, about, key, field string, spec listSpec[T])
 			}
 			return out
 		},
+		keys: func(c *projectConfig) []string {
+			var out []string
+			for _, item := range spec.read(c) {
+				out = append(out, spec.key(item))
+			}
+			return out
+		},
 		add: func(c *projectConfig, v string) error {
 			item, err := spec.parse(v)
 			if err != nil {
@@ -682,6 +721,31 @@ func parseManualOrName(v string) (manualChoice, error) {
 			namesOrDefault(manualNames(catalog), "none"))
 	}
 	return manualChoice{Name: m.Name, Version: m.Version}, nil
+}
+
+// formatStack writes a stack (E12) as ISSUE:STATE:LOGIN[,LOGIN...].
+func formatStack(s stackConfig) string {
+	return fmt.Sprintf("%d:%s:%s", s.RegistryIssue, s.State, strings.Join(s.RegistryAuthorities, ","))
+}
+
+// parseStack reads ISSUE:STATE:LOGIN[,LOGIN...]; a leading "#" on the issue
+// is accepted. Validation checks the values.
+func parseStack(v string) (stackConfig, error) {
+	parts := strings.Split(strings.TrimSpace(v), ":")
+	if len(parts) != 3 {
+		return stackConfig{}, errors.New("want ISSUE:STATE:LOGIN[,LOGIN...], for example 240:active:octocat")
+	}
+	issue, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(parts[0]), "#"))
+	if err != nil || issue < 1 {
+		return stackConfig{}, fmt.Errorf("%q is not an issue number", parts[0])
+	}
+	var logins []string
+	for _, login := range strings.Split(parts[2], ",") {
+		if login = strings.TrimSpace(login); login != "" {
+			logins = append(logins, login)
+		}
+	}
+	return stackConfig{RegistryIssue: issue, State: strings.TrimSpace(parts[1]), RegistryAuthorities: logins}, nil
 }
 
 // parseSkillTargetOrHarness reads HARNESS@VERSION@YYYY-MM-DD, or a HARNESS

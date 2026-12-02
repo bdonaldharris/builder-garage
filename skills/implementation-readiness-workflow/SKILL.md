@@ -31,6 +31,8 @@ assess #1482 using readiness-workflow
 
 Resolve `readiness-workflow` to this canonical skill, retrieve/read the governing issue, and perform the readiness assessment from the current repository state.
 
+**Confirm the record location when the report will be recorded.** A readiness report is recorded only on the governing GitHub issue (F8). When the report will be recorded, read that issue before inspecting the repository, for example with `gh issue view <number>`. If it does not exist or cannot be read, return `NOT READY` before inspecting anything else. Name the missing record location, and state that F8 requires the report to be durable there. Do not offer a local file or developer-local history as a substitute record. An assessment that will not be recorded needs no such check.
+
 ## Responsibility-floor rules this skill enforces
 
 These rules hold whatever the project configures, and no instruction can waive them:
@@ -43,7 +45,7 @@ These rules hold whatever the project configures, and no instruction can waive t
 
 # Project configuration
 
-A project records its configured choices in `.garage/config.yaml` at its repository root. That file is the only source of project values. This skill reads it only at a step that cites an extension point, written as (E1) through (E11), and only when that step is reached. This skill states the canonical default for each extension point it uses.
+A project records its configured choices in `.garage/config.yaml` at its repository root. That file is the only source of project values. This skill reads it only at a step that cites an extension point, written as (E1) through (E12), and only when that step is reached. This skill states the canonical default for each extension point it uses.
 
 ## Resolving a configured value
 
@@ -459,6 +461,13 @@ READY | NOT READY
 
 - None identified during readiness.
 
+## Documentation Impact
+- <known documentation impact>
+
+—or—
+
+Documentation Impact: None identified.
+
 ## Validation Plan
 - ...
 
@@ -483,9 +492,11 @@ READY | NOT READY
 - <specific existing patterns, files, abstractions, or architectural placement the implementation agent should follow>
 ```
 
-Do not add empty sections merely for ceremony when a dimension is genuinely irrelevant, except that `Known Environment / Deployment Requirements` should be explicit because it is carried forward into implementation.
+Do not add empty sections merely for ceremony when a dimension is genuinely irrelevant, except that `Known Environment / Deployment Requirements` and `Documentation Impact` should be explicit because they are carried forward into implementation.
 
 Readiness captures what is known before implementation. `application-implementation-workflow` owns the authoritative Environment / Deployment Requirements and must update them as implementation reveals additional requirements.
+
+`Documentation Impact` follows the same pattern. Where applicable, it names existing documentation the change is expected to affect, new documentation that may be warranted, documentation updates the governing issue already authorizes, documentation that would need separately authorized follow-up, and documentation discrepancies or unresolved questions. When readiness knows of none, it states exactly `Documentation Impact: None identified.` Keep it proportionate to the change: readiness inspects the documentation relevant to the change, not the whole repository. The assessment does not authorize documentation changes or expand the issue's scope. A documentation update that would state new or revised product intent is an external decision for the product-intent acceptor (E8), never a readiness assumption. `application-implementation-workflow` owns the authoritative documentation impact and must update it as the artifact evolves.
 
 ---
 
@@ -598,6 +609,7 @@ A change has passed this skill only when:
 - the owning architecture and established patterns have been identified before new abstractions are proposed;
 - relevant contract, persistence, authorization, integration, UX, and operational impacts have been considered;
 - known anticipated environment/deployment requirements have been identified and carried forward, including an explicit `None identified during readiness` when none are known;
+- known documentation impact has been addressed proportionately and carried forward, including an explicit `Documentation Impact: None identified.` when none is known;
 - the expected validation surface is known;
 - adjacent risks and scope boundaries are explicit;
 - material ambiguity is clarified rather than guessed through;

@@ -206,7 +206,7 @@ func addKindLine(s *statusSection, in statusInputs) {
 	case k.declared && !k.valid:
 		s.add(labelChecked, "pull-request kind: declared %s, MISMATCH: %s; every implementation gate below is evaluated", k.kind, k.problem)
 	case k.declared && k.valid && k.stack:
-		s.add(labelChecked, "pull-request kind: implementation, declared, with a registered #192 stack destination")
+		s.add(labelChecked, "pull-request kind: implementation, declared, with a registered destination in stack #%d", in.stack.RegistryIssue)
 	case k.declared:
 		s.add(labelChecked, "pull-request kind: %s, declared, with a base and head a %s permits", k.kind, k.kind)
 	case k.kind != "":
@@ -363,6 +363,7 @@ func evaluateImplementationReview(s *statusSection, records []workflowRecord) st
 
 func buildIssueReport(r *statusReport, in statusInputs) {
 	it := in.Item
+	destination := addIssueStackSection(r, in)
 	s := r.section("State")
 	closed := ""
 	if it.ClosedAt != nil {
@@ -405,11 +406,51 @@ func buildIssueReport(r *statusReport, in statusInputs) {
 	switch {
 	case it.State != "OPEN":
 		n.add(labelInfo, "none: the issue is %s", strings.ToLower(it.State))
+	case destination != nil && destination.Problem != "":
+		n.add(labelInfo, "no stack implementation destination is currently eligible: %s", destination.Problem)
 	case len(linked) > 0:
 		n.add(labelInfo, "the pull-request sequence governs from here; run \"garage status %d\"", linked[len(linked)-1].Number)
 	default:
 		n.add(labelInfo, "%s", next)
 	}
+}
+
+func addIssueStackSection(r *statusReport, in statusInputs) *issueStackDestination {
+	if in.Config == nil {
+		return nil // Existing configuration diagnostics still apply.
+	}
+	integration, release, _ := configuredBranches(in)
+	destination := stackDestinationForIssue(in.Item, in.Item.RepositoryIdentity, integration, release)
+	if destination == nil {
+		return nil
+	}
+	s := r.section("Stack enrollment and destination (E12)")
+	if entry := destination.Entry; entry != nil {
+		stack := destination.Stack
+		s.add(labelChecked, "registered in stack #%d (%s), sequence %d; registry: %s",
+			stack.Config.RegistryIssue, stack.Config.State, entry.Sequence, stack.Record.URL)
+		s.add(labelChecked, "registered implementation branch: %s", entry.Branch)
+		prerequisite := entry.DirectPrerequisite
+		if prerequisite.Issue == 0 {
+			s.add(labelChecked, "registered direct prerequisite: integration branch %s", prerequisite.Branch)
+		} else {
+			s.add(labelChecked, "registered direct prerequisite: issue #%d, branch %s", prerequisite.Issue, prerequisite.Branch)
+			if number := prerequisite.pullRequestNumber(); number > 0 {
+				s.add(labelChecked, "registered prerequisite PR: #%d", number)
+			} else {
+				s.add(labelChecked, "prerequisite PR binding is missing")
+			}
+		}
+		s.add(labelInfo, "planned initial destination: %s (registry plan; not an eligibility grant)", prerequisite.Branch)
+	}
+	if destination.Problem != "" {
+		s.add(labelChecked, "no currently eligible stack destination: %s", destination.Problem)
+	} else {
+		s.add(labelChecked, "currently permitted target: %s (eligible under verified stack routing conditions only)", destination.Target)
+	}
+	s.add(labelInfo, "procedural requirements remain: complete predecessor implementation, independent approval, artifact availability and equivalence, live branch protection, and human authorization; status does not certify these")
+	s.add(labelInfo, "a destination report does not authorize implementation, integration, or an early/draft PR; issue-specific dependency and integration holds still apply")
+	return destination
 }
 
 func linkedContains(linked []ghLinkedPR, number int) bool {
@@ -461,6 +502,8 @@ func buildPRReport(r *statusReport, in statusInputs) {
 			s.add(labelChecked, "stack maintenance declaration matches registry entry: %s", in.stack.RegistryURL)
 		case in.stack.Valid:
 			s.add(labelChecked, "stack dependency declaration matches registry entry: %s", in.stack.RegistryURL)
+		case in.stack.Historical:
+			s.add(labelChecked, "stack declaration is historical only: %s (registry: %s)", in.stack.Problem, in.stack.RegistryURL)
 		default:
 			s.add(labelChecked, "stack declaration is not eligible: %s", in.stack.Problem)
 		}
@@ -827,8 +870,13 @@ func evaluateChecks(g *statusSection, it *ghItem, head string) bool {
 	return rollup.State == "SUCCESS"
 }
 
-// evaluateHumanAcceptance reports the change acceptor's approval. Only an
-// approving GitHub review is evidence of it (#40 decision, item 4).
+// evaluateHumanAcceptance reports the change acceptor's approval. An
+// approving GitHub review is evidence of it (#40 decision, item 4), and so,
+// for the sole-maintainer exception, is a valid structured
+// maintainer-acceptance record in the pull request's conversation (#262
+// decisions D1–D4). A record for an earlier commit is reported as acceptance
+// of that commit only. Earlier unstructured acceptance comments are not
+// recognized, and nothing here judges historical compliance (D2).
 func evaluateHumanAcceptance(g *statusSection, in statusInputs, it *ghItem, head string) bool {
 	acceptor := "the change acceptor"
 	if in.Config != nil {
@@ -849,10 +897,49 @@ func evaluateHumanAcceptance(g *statusSection, in statusInputs, it *ghItem, head
 			g.add(labelChecked, "approving GitHub review by %s on %s: %s", rv.Author.Login, on, rv.URL)
 		}
 	}
+	if evaluateMaintainerAcceptance(g, it, head) {
+		found = true
+	}
 	if !found {
-		g.add(labelChecked, "human acceptance by %s: NOT EVIDENCED (no approving GitHub review; this reports evidence, not compliance)", acceptor)
+		g.add(labelChecked, "human acceptance by %s: NOT EVIDENCED (no approving GitHub review, and no valid maintainer-acceptance record for the head; this reports evidence, not compliance)", acceptor)
 	}
 	return found
+}
+
+// evaluateMaintainerAcceptance reports each structured maintainer-acceptance
+// record in the pull request's conversation and whether a valid one accepts
+// head. The posting identity is checked; the human authorization behind an
+// agent-posted record is asserted (D3).
+func evaluateMaintainerAcceptance(g *statusSection, it *ghItem, head string) bool {
+	prAuthor := ""
+	if it.Author != nil {
+		prAuthor = it.Author.Login
+	}
+	accepted := false
+	for _, rec := range parseAcceptanceRecords(it.Comments.Nodes) {
+		if problem := rec.validate(it.Number, prAuthor); problem != "" {
+			g.add(labelChecked, "maintainer-acceptance record NOT EVIDENCE: %s: %s", problem, rec.Comment.URL)
+			continue
+		}
+		b := rec.Block
+		on := "the head"
+		if b.Head == head {
+			accepted = true
+		} else {
+			on = "earlier commit " + shortSHA(b.Head) + ", not the head"
+		}
+		g.add(labelChecked, "maintainer-acceptance record accepting %s, posted by the pull request author %s as accepted_by: %s", on, rec.Comment.Author.Login, rec.Comment.URL)
+		if rec.Comment.LastEditedAt != nil {
+			g.add(labelChecked, "  edited after posting, last at %s", rec.Comment.LastEditedAt.UTC().Format(time.RFC3339))
+		}
+		if b.RecordedBy == "agent_on_behalf" {
+			g.add(labelAsserted, "  recorded by an agent on %s's behalf, following their explicit acceptance; status does not verify that authorization", b.AcceptedBy)
+		} else {
+			g.add(labelAsserted, "  recorded by %s, the accepting human", b.AcceptedBy)
+		}
+		g.add(labelInfo, "  not a GitHub approving review, and it satisfies no branch-protection approval requirement; status does not establish sole-maintainer status or change-acceptor authority")
+	}
+	return accepted
 }
 
 func addConfigSection(r *statusReport, in statusInputs) {
@@ -871,7 +958,7 @@ func addConfigSection(r *statusReport, in statusInputs) {
 		k := in.kind
 		switch {
 		case k != nil && k.stack && k.valid:
-			s.add(labelChecked, "the pull request targets registered stack branch %s under the #192 exception", in.Item.BaseRefName)
+			s.add(labelChecked, "the pull request targets registered branch %s of stack #%d (E12)", in.Item.BaseRefName, in.stack.RegistryIssue)
 		case in.Item.BaseRefName == want:
 			s.add(labelChecked, "the pull request targets the configured integration branch")
 		case k != nil && k.declared && k.valid && (k.kind == kindPromotion || k.kind == kindHotfix):

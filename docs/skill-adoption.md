@@ -1,6 +1,6 @@
 # Builder Garage Skill Adoption Profile
 
-Builder Garage adopts the eight canonical engineering [skills](../skills/) it publishes, as its own engineering workflow. This profile makes that adoption explicit, points to Builder Garage's configured choices, and records the other project choices that qualify the skill text. The skills themselves are not repeated here.
+Builder Garage adopts the nine canonical engineering [skills](../skills/) it publishes, as its own engineering workflow. This profile makes that adoption explicit, points to Builder Garage's configured choices, and records the other project choices that qualify the skill text. The skills themselves are not repeated here.
 
 The skills are framework artifacts that any project can adopt. This profile is Builder Garage's adoption record as a project. Builder Garage's adoption of the Go Manual is recorded separately, in the [Go Manual profile](go-manual.md).
 
@@ -16,6 +16,7 @@ The skills are framework artifacts that any project can adopt. This profile is B
 | [issue-authoring-workflow](../skills/issue-authoring-workflow/SKILL.md) | `author-issue` |
 | [project-spec-workflow](../skills/project-spec-workflow/SKILL.md) | `spec-design` |
 | [prompt-authoring-workflow](../skills/prompt-authoring-workflow/SKILL.md) | `prompt-author` |
+| [implementation-knowledge-workflow](../skills/implementation-knowledge-workflow/SKILL.md) | `impl-knowledge` |
 
 Builder Garage keeps no project spec of its own yet. That is deferred under the [#149 decision](https://github.com/bdonaldharris/builder-garage/issues/149#issuecomment-7010610605), item 8.
 
@@ -25,7 +26,7 @@ Builder Garage keeps no project spec of its own yet. That is deferred under the 
 
 Builder Garage's configured choices are recorded in [`.garage/config.yaml`](../.garage/config.yaml), which is their sole canonical source ([Project configuration](configuration.md)). Run `garage config validate` to see each configured value, and the default that applies where none is configured. This profile explains those choices; it does not restate or redefine them.
 
-The file was generated, not hand-authored, by running this noninteractive command from the repository root ([#35 decision](https://github.com/bdonaldharris/builder-garage/issues/35#issuecomment-6842152164), item 5):
+The file was first generated, not hand-authored, by a noninteractive `garage init` run from the repository root ([#35 decision](https://github.com/bdonaldharris/builder-garage/issues/35#issuecomment-6842152164), item 5). It is maintained with Garage's own tools: `garage init`, `garage config`, and the `garage web` Configuration view, never by hand. CI checks only that it is valid ([#260 decision](https://github.com/bdonaldharris/builder-garage/issues/260#issuecomment-7324884617)). The command below generated the configuration as it stood when that decision was made. It is kept as an example of a noninteractive setup and is not updated when the file changes. Run `garage config show` or `garage config validate` for the current values.
 
 ```sh
 garage init \
@@ -40,13 +41,12 @@ garage init \
   --product-intent-acceptor "Workflow Owner" \
   --manual go@0.1 \
   --release-branch main \
+  --stack 192:suspended:bdonaldharris \
+  --stack 224:active:bdonaldharris \
   --skill-target claude-code@2.1.277@2026-11-12 \
   --skill-target codex@0.137.0@2026-11-12 \
-  --skill-target copilot-cli@1.0.93-1@2026-11-12 \
-  --skill-target cursor@2026.11.19-f005e9d@2026-11-20
+  --skill-target copilot-cli@1.0.93-1@2026-11-12
 ```
-
-The cutover to `staging` ([#140](https://github.com/bdonaldharris/builder-garage/issues/140)) changed `--integration-branch` from `main` to `staging`, and added `--release-branch main`. The file was updated in place with `garage config set`, and the command above still generates it exactly.
 
 The canonical skills read these values from the configuration, at the extension points they cite ([How the skills read the configuration](configuration.md#how-the-skills-read-the-configuration)). An agent needs a `garage` binary built from this repository on its `PATH` to resolve them; [`install.sh`](../README.md#install-from-source) builds and installs one. The table explains what each configured choice means for Builder Garage.
 
@@ -59,6 +59,7 @@ The canonical skills read these values from the configuration, at the extension 
 | Suggestions backlog ([E7](extension-points.md#e7-improvement-suggestions-backlog)) | Non-blocking review observations and dogfooding friction go to the configured issue. A suggestion authorizes nothing until it is promoted into a separately scoped issue. | [#22 decision](https://github.com/bdonaldharris/builder-garage/issues/22#issuecomment-6830592571) (item 5) |
 | Human authorities ([E8](extension-points.md#e8-human-authorities)) | The configured roles are explained in [GOVERNANCE: Workflow Owner](../GOVERNANCE.md#workflow-owner) and [GOVERNANCE: Review requirements](../GOVERNANCE.md#review-requirements). | [#8 decision](https://github.com/bdonaldharris/builder-garage/issues/8#issuecomment-6817923896) (item 1), #18 |
 | Release branch ([E11](extension-points.md#e11-release-branch)) | `main`. Only a hotfix-designated issue branches from it and targets it, and a release candidate is promoted into it. Every gate still applies. | [D-A decision on #120](https://github.com/bdonaldharris/builder-garage/issues/120#issuecomment-6984929399), [GOVERNANCE: Hotfixes and staging synchronization](../GOVERNANCE.md#hotfixes-and-staging-synchronization) |
+| Stacked pull requests ([E12](extension-points.md#e12-stacked-pull-requests)) | #224 enrolls the TypeScript → React → Next.js initiative (#90 → #91 → #92) as `active`, with `bdonaldharris` as its registry authority. Enrollment takes effect only after this configuration is reviewed and merged into `staging`; determine current eligibility with `garage status`. #192, the GitLab initiative, remains `suspended`: its frozen records are history and grant no destination. | [#224 registry](https://github.com/bdonaldharris/builder-garage/issues/224#issuecomment-7288141769); [stack-aware dependency decision](https://github.com/bdonaldharris/builder-garage/issues/224#issuecomment-7288327216); [decision D4 on #223](https://github.com/bdonaldharris/builder-garage/issues/223#issuecomment-7279774232); [Stacked pull requests](stacked-pull-requests.md) |
 | Skill targets ([tooling](tooling-configuration.md)) | The harness targets Builder Garage's maintainer uses, as confirmed by the #37 load test. They grant no workflow authority. | [#37 decision](https://github.com/bdonaldharris/builder-garage/issues/37#issuecomment-6837792244) |
 
 ## Other project deltas

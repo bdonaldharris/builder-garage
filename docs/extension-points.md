@@ -1,6 +1,6 @@
 # Extension-Point Registry
 
-**Version:** 3. Version 3 adds E11, the release branch for hotfixes ([#139](https://github.com/bdonaldharris/builder-garage/issues/139)). Version 1 also declared conditional stack or provider guidance at E10; it was retired under [#59](https://github.com/bdonaldharris/builder-garage/issues/59).
+**Version:** 4. Version 4 adds E12, stacked pull requests ([#224](https://github.com/bdonaldharris/builder-garage/issues/224)). Version 3 added E11, the release branch for hotfixes ([#139](https://github.com/bdonaldharris/builder-garage/issues/139)). Version 1 also declared conditional stack or provider guidance at E10; it was retired under [#59](https://github.com/bdonaldharris/builder-garage/issues/59).
 **Status:** Canonical. Defined under [#32](https://github.com/bdonaldharris/builder-garage/issues/32), following the [#16 maintainer decision](https://github.com/bdonaldharris/builder-garage/issues/16#issuecomment-6836671788). That decision established the registry's role and its precedence. The entries below, including their allowed values and defaults, are accepted through this change's independent review and maintainer approval.
 
 This registry lists every point at which a project adopting Builder Garage may adapt the framework. For each point, it gives the values a project may choose, the canonical default, and the constraint the choice must keep. A project may adapt only what this registry declares. The rules no choice may weaken are in the [responsibility floor](responsibility-floor.md).
@@ -146,6 +146,17 @@ Reason: <the released defect that cannot wait>
 - A label, such as `hotfix`, aids discovery only. It is never a designation.
 - No tool can verify that the commenter holds the Workflow Owner role. Authority is an assertion, as with maintainer acceptance comments.
 - A designation never applies when E11 is omitted.
+
+### E12: Stacked pull requests
+
+| | |
+| --- | --- |
+| **Allowed values** | None, or a list of stacks, each `{registry_issue, state, registry_authorities}`: the issue holding the stack's registry, its state (`active`, `suspended`, or `completed`), and the GitHub logins whose registry records count. Each registry issue appears once, and at most four stacks may be active or suspended. |
+| **Default** | None. Stacking is disabled. Every implementation pull request targets E1, or E11 for a designated hotfix, and any stack declaration is refused. |
+| **Constraint** | Changes destinations only, never a gate. Only an issue enrolled in an `active` stack, by a registry its configured authorities wrote, may target a registered stack branch. Only the configuration on the integration branch is trusted, and only when the default branch's configuration names that integration branch, so a pull request cannot grant its own authority or eligibility. A governing issue belongs to at most one active stack, and stacks are linear chains. Every enrolled change keeps every gate, including issue-recorded independent review ([F5](responsibility-floor.md#rules)) and the change acceptor's approval. |
+| **Source** | [Scope clarification on #196](https://github.com/bdonaldharris/builder-garage/issues/196#issuecomment-7279398893), [decisions D1–D5 on #223](https://github.com/bdonaldharris/builder-garage/issues/223#issuecomment-7279774232), [#224](https://github.com/bdonaldharris/builder-garage/issues/224). The procedure is in [Stacked pull requests](stacked-pull-requests.md). |
+
+A `suspended` stack's records are read as history and grant nothing. A `completed` stack is not read. A stack's temporary protections and branches become eligible for separately authorized cleanup only after its stack completion record ([Completion](stacked-pull-requests.md#completion)).
 
 ## Not configurable
 

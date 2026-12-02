@@ -150,6 +150,8 @@ Before inspecting code, identify:
 
 If the request is ambiguous enough that multiple materially different discoveries would result, stop and request clarification rather than selecting a scope silently.
 
+**Confirm the record location before investigating.** Discovery completes only when its report is durable on the originating GitHub discovery issue (F8). Before inspecting code, read that issue, for example with `gh issue view <number>`. If no originating GitHub issue exists, or it cannot be read, stop with a `MATERIAL BLOCKER` before investigating. Name the missing record location, and state that F8 requires the report to be durable there. Do not investigate first, and do not offer a local file or developer-local history as a substitute record.
+
 ---
 
 ## Phase 2 — Map the relevant system surface
@@ -221,6 +223,8 @@ Record dependencies or risks that materially affect future implementation, such 
 - data integrity concerns;
 - duplicated or conflicting existing implementations;
 - known architectural constraints.
+
+When documentation impact emerges from the investigation, report it as a finding or risk: existing documentation that a likely change would affect or that already disagrees with the system, new documentation that may be warranted, and documentation discrepancies or unresolved questions. Report only what the investigation surfaces. It is not a mandatory report section, and discovery is not a documentation audit.
 
 This is not permission to redesign the system during discovery.
 

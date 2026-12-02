@@ -67,7 +67,7 @@ Whether to enable Dependabot security updates is an open decision; see [Dependab
 
 GitHub does not allow the author of a pull request to approve it. While the lead maintainer is the only maintainer, a ruleset that requires one approving review, with no exception, would block every pull request the lead maintainer authors.
 
-[GOVERNANCE.md](../GOVERNANCE.md#pull-requests-authored-by-a-sole-maintainer) defines how those pull requests proceed: independent engineering approval remains mandatory, and the lead maintainer may then record explicit project acceptance in a comment on the pull request. That comment is documented project acceptance. It is not a GitHub approving review, and it does not satisfy a branch protection rule or ruleset that requires one. The repository's rules must therefore permit this workflow.
+[GOVERNANCE.md](../GOVERNANCE.md#pull-requests-authored-by-a-sole-maintainer) defines how those pull requests proceed: independent engineering approval remains mandatory, and the lead maintainer then records explicit project acceptance in a structured [maintainer-acceptance comment](../GOVERNANCE.md#the-maintainer-acceptance-comment) on the pull request. That comment is documented project acceptance. It is not a GitHub approving review, and it does not satisfy a branch protection rule or ruleset that requires one. The repository's rules must therefore permit this workflow.
 
 Two configurations permit it:
 
@@ -99,13 +99,26 @@ Whether to enable Dependabot security updates, now that the repository has Go mo
 
 Whether to keep the current GitHub Actions policy or restrict it is not recorded. **Observed:** all actions and reusable workflows allowed, and SHA pinning not required.
 
-## Temporary GitLab stack ruleset
+## Stack branch protection
 
-The six-entry #192 stack exception requires an active temporary ruleset over the exact registered branch refs. The 2026-11-22 readiness check found no stack-specific ruleset or enrolled registry; verify GitHub's live state before relying on this procedure. The ruleset is an operational prerequisite, not something `garage status` can establish.
+Every stack branch is protected before it becomes a direct-prerequisite target, as [Stacked pull requests: Protection](stacked-pull-requests.md#protection) requires. In this repository, a maintainer with ruleset-administration authority protects each active stack with its own temporary ruleset, configured as the historical #192 ruleset below was (step 4):
+
+- it lists the stack's exact `refs/heads/<registered-branch>` refs, never a broad pattern;
+- it has no bypass actors;
+- it requires pull requests, merge commits only, resolved review threads, the eight required checks of **Protect staging**, deletion restriction, and blocked force pushes and non-fast-forward updates;
+- it requires zero approving reviews, consistent with the sole-maintainer decision; governance's independent-review and maintainer-acceptance gates are unchanged.
+
+The live ruleset is verified and recorded on the stack's registry issue before any enrolled pull request targets one of its branches. It stays active through integration. It is removed, and the stack's branches deleted, only after the stack completion record exists ([Completion](stacked-pull-requests.md#completion)), and only with separate explicit authorization. Creating, changing or removing a ruleset is a repository-settings change that always needs the Workflow Owner's explicit authorization. The #224 manual stack is configured as active, effective after reviewed integration into `staging`. Configuration enrollment creates no branches or protection; its exact-ref ruleset remains a separately authorized operational prerequisite before any registered branch becomes a target. Verify live protection and its record on #224 rather than inferring it from enrollment.
+
+## Temporary GitLab stack ruleset (historical)
+
+This is the protection procedure the #192 GitLab stack was set up under, before stacking was generalized. The GitLab initiative is [suspended](https://github.com/bdonaldharris/builder-garage/issues/192#issuecomment-7264595793). Its temporary ruleset, **Protect GitLab stack 192 (temporary)** (27986930), and its branches are preserved unchanged, and nothing here authorizes changing or removing them.
+
+The six-entry #192 stack exception required an active temporary ruleset over the exact registered branch refs. The 2026-11-22 readiness check found no stack-specific ruleset or enrolled registry; verify GitHub's live state before relying on this procedure. The ruleset is an operational prerequisite, not something `garage status` can establish.
 
 ### Configure before a branch becomes a prerequisite
 
-1. Plan all six issue/sequence/branch identities in the registry. Entries 2–6 may omit the predecessor PR until its reviewed implementation PR exists; entry 1 must name the merged #196 PR. Publish a new complete registry with each real prerequisite PR before its dependent uses the exception. See the [registry contract](../GOVERNANCE.md#scoped-gitlab-feature-stack). Planning does not create branches or attest protection. Develop each issue branch from its registered direct prerequisite, preserving implementation and review boundaries; do not create six empty protected branches or publish unreviewed work to populate PR references. Branch creation is allowed from that already-checked predecessor without requiring workflow results at creation.
+1. Plan all six issue/sequence/branch identities in the registry. Entries 2–6 may omit the predecessor PR until its reviewed implementation PR exists; entry 1 must name the merged #196 PR. Publish a new complete registry with each real prerequisite PR before its dependent uses the exception. See the [historical #192 format](stacked-pull-requests.md#the-192-gitlab-stack-historical). Planning does not create branches or attest protection. Develop each issue branch from its registered direct prerequisite, preserving implementation and review boundaries; do not create six empty protected branches or publish unreviewed work to populate PR references. Branch creation is allowed from that already-checked predecessor without requiring workflow results at creation.
 2. The #196 prerequisite change must merge before the live stack exception can be enrolled. After that merge, the Workflow Owner publishes the counted #192 registry and the maintainer creates and verifies this ruleset from its exact entries before any enrolled PR targets a registered branch.
 3. Before another enrolled PR targets that branch, add its exact `refs/heads/<registered-branch>` to the temporary ruleset. Maintain the rule's include list as the Workflow Owner updates the registry; do not use a broad wildcard that protects unrelated branches.
 4. Configure the ruleset with no bypass actors; require pull requests, merge commits only, resolved review threads, deletion restriction, and blocked force pushes/non-fast-forward updates. Keep required approving reviews at zero, consistent with **Protect staging** and the sole-maintainer decision; governance's independent-review and maintainer-acceptance gates remain unchanged. Require the same eight GitHub Actions checks as **Protect staging** above. Status checks must gate merges but must not prevent creation of the branch from a predecessor whose checks have already passed.

@@ -95,6 +95,8 @@ The review result is recorded on the originating issue. That issue record is the
 
 If the review requires changes, correct them and return the complete corrected change for independent re-review. Addressing findings does not by itself restore approval; only the re-review does.
 
+Each correction and re-review records its correction cycle, counted across the issue and its pull requests. When three cycles have completed and blocking findings remain, corrections pause. The reviewer then records a bounded loop investigation on the issue, and correction resumes only on its recorded basis, or after a Workflow Owner decision where one is required. Three cycles is not a limit on corrections, and reaching it never approves the change. See [Correction-loop investigation](skills/application-implementation-workflow/SKILL.md#correction-loop-investigation).
+
 ### 6. Commit, push, and open a pull request
 
 Only after independent approval:
@@ -126,7 +128,7 @@ Product intent is accepted at this stage. The Workflow Owner, currently the lead
 GitHub does not allow a pull request's author to approve it. While the lead maintainer is the only maintainer, a pull request the lead maintainer authored proceeds as follows:
 
 1. Independent engineering review remains mandatory and is completed first, as in steps 4 and 5.
-2. Maintainer acceptance remains a separate decision. After independent engineering approval, the lead maintainer may record explicit project acceptance in a comment on the pull request.
+2. Maintainer acceptance remains a separate decision. After independent engineering approval, the lead maintainer records explicit project acceptance in a [maintainer-acceptance comment](GOVERNANCE.md#the-maintainer-acceptance-comment) on the pull request. That comment opens with `[MAINTAINER — ACCEPTANCE]` and names the accepted head commit, and `garage status` reports it as evidence of acceptance.
 3. That comment is documented project acceptance. It is not a GitHub approving review, and it does not satisfy a repository rule that requires one. The repository's rules must permit this workflow without weakening independent engineering verification; see [docs/repository-configuration.md](docs/repository-configuration.md#sole-maintainer).
 
 Once additional authorized maintainers are available, a maintainer-authored pull request receives approval from another maintainer under the normal process. [GOVERNANCE.md](GOVERNANCE.md#pull-requests-authored-by-a-sole-maintainer) is the authority for this policy.

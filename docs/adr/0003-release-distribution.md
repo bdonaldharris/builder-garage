@@ -150,12 +150,11 @@ The files a release publishes are its **release inventory**: a versioned, explic
   - **Credentials:** the `npm-publish` environment allows only `main`, has no reviewers (the Workflow Owner approved the release itself), and holds no secret: trusted publishing uses OIDC. A token is used once, only if npm requires one for the first publish, then deleted.
   - **Verification:** the `verify` job installs from the registry on Linux and macOS, amd64 and arm64, runs `npm audit signatures`, and runs the archive checks through the npm-installed `garage` ([`check-npm-install.sh`](../../.github/scripts/check-npm-install.sh)). Pull-request CI runs the same checks on locally packed packages, including an upgrade.
 - **Repositories and credentials.**
-  - Each channel has a dedicated, Builder Garage-owned repository: `bdonaldharris/homebrew-tap`, then `bdonaldharris/scoop-bucket` and a fork of `microsoft/winget-pkgs` when those phases begin.
+  - Each channel has a dedicated, Builder Garage-owned repository: `bdonaldharris/homebrew-tap`. The `bdonaldharris/scoop-bucket` repository and the `microsoft/winget-pkgs` fork once planned here were dropped with Scoop and winget ([distribution-scope decision](https://github.com/bdonaldharris/builder-garage/issues/120#issuecomment-7029689031)).
   - Each has its own fine-grained credential, held in the protected `channel-publish` environment. It is never the release workflow's token, and never has access to this repository.
-  - The tap and bucket receive direct commits. winget receives a pull request from the fork, and Microsoft's review is its own gate.
+  - The tap receives direct commits.
 - **Names.**
   - Every channel uses the package name `garage`, except npm. There, `garage` belongs to an unrelated package, so npm uses the scoped `@buildergarage/garage` ([#120 amendment](https://github.com/bdonaldharris/builder-garage/issues/120#issuecomment-7027245596)). The installed command is `garage` everywhere.
-  - winget's publisher metadata is "B Donald Harris", describing project ownership. It does not claim an Authenticode publisher identity for unsigned executables.
 - **Users trust the tap explicitly** (`brew trust --tap bdonaldharris/tap`), as Homebrew requires. Nothing bypasses tap trust.
 
 ## Consequences
@@ -163,7 +162,7 @@ The files a release publishes are its **release inventory**: a versioned, explic
 - **A tag that fails cannot be reused.** A defect found after a tag exists ships under the next tag, because protected tags are never moved. A release-mode run that fails after signing leaves a public signature for that tag.
 - **The release workflow can run only from a tag that contains it.** GitHub runs a dispatched workflow as it exists at the dispatched ref, so the first release follows the merge of this design.
 - **The asset names and the workflow path are a public contract.** Verification commands depend on them.
-- **The first releases are not platform-signed.** `v0.1.1` and later releases publish unsigned macOS and Windows executables until #122 signs each platform, with the platform-trust disclosure in their notes. macOS is signed and notarized from the first release built after #122's macOS phase. macOS `.pkg` packages (#123) and Homebrew on macOS (#124) followed that phase; Windows `.msi` and any OS-native installer (#125) remain separate follow-up work.
+- **The first releases are not platform-signed.** `v0.1.1` and later releases publish unsigned macOS and Windows executables until #122 signs each platform, with the platform-trust disclosure in their notes. macOS is signed and notarized from the first release built after #122's macOS phase. macOS `.pkg` packages (#123) and Homebrew on macOS (#124) followed that phase; the Windows `.msi` and a Windows OS-native installer (#125) were dropped by #120's [distribution-scope decision](https://github.com/bdonaldharris/builder-garage/issues/120#issuecomment-7029689031).
 - **The first package release must be `v0.2.0`.** A `v0.1.x` tag selects inventory v1, which has no packages, so a build that produces them fails its checks before anything is signed.
 - **Package names are public contract.** The package name `garage` and the path `/usr/bin/garage` carry upgrades between releases. So do the tap `bdonaldharris/tap` and its cask `garage`.
 - **A failed channel publication leaves a release without its channel update.** Re-run the job within 30 days, or the next release updates the channel.

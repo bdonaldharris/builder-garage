@@ -9,7 +9,7 @@ This page traces, in lifecycle order, every gate a change passes between its iss
 Each entry names its source by kind, one or more of:
 
 - **Floor rule** (F1–F14): fixed or extend-only, whatever a project configures. See the [responsibility floor](../docs/responsibility-floor.md#rules).
-- **Extension point** (E1–E11): a value a project may configure, within the constraint the registry states. See the [extension-point registry](../docs/extension-points.md).
+- **Extension point** (E1–E12): a value a project may configure, within the constraint the registry states. See the [extension-point registry](../docs/extension-points.md).
 - **Skill or governance rule**: set by a canonical skill or by governance, and not adaptable through configuration, because "Anything the registry does not declare is not adaptable" ([Precedence](../docs/responsibility-floor.md#precedence)).
 
 Every record named below is durable on the governing GitHub issue or pull request, written and then verified. A conversation, a local file, or local history is never the record ([F8](../docs/responsibility-floor.md#rules)).
@@ -18,7 +18,7 @@ Agent #1 and Agent #2 are workflow positions, filled today by the implementer an
 
 ## Order and conditions
 
-Gates 1 to 6 run in sequence. Two apply only under a condition: readiness (gate 1), and the supplemental PR review (gate 6). Correction (gate 4) repeats while a review requires changes.
+Gates 1 to 6 run in sequence. Two apply only under a condition: readiness (gate 1), and the supplemental PR review (gate 6). Correction (gate 4) repeats while a review requires changes. After three completed correction cycles with blocking findings remaining, it pauses for a loop investigation before a fourth correction.
 
 Gates 7 to 11 are conditions of the merge decision. They hold together on the current pull request, not one after another ([integration-pr-review: Phase 5](../skills/integration-pr-review/SKILL.md#phase-5--merge-decision)). Gate 11's inspection applies only when its trigger holds.
 
@@ -59,10 +59,10 @@ Gates 7 to 11 are conditions of the merge decision. They hold together on the cu
 | | |
 | --- | --- |
 | **Question** | Does the complete corrected artifact answer the three questions `Yes -> No -> Yes`? |
-| **Who acts** | Agent #1 corrects, in a new invocation. Agent #2 re-reviews the complete corrected artifact, in its own. |
-| **Record** | `[AGENT #1 — CORRECTION]`, then a new `[AGENT #2 — INDEPENDENT REVIEW]`. Each correction record goes where the disposition it addresses was posted: the originating issue, or the pull request after a PR review. |
-| **Source kind** | Floor rule [F6](../docs/responsibility-floor.md#rules): a correction does not restore approval; only the re-review does. |
-| **Defined in** | [application-implementation-workflow: Phase 3](../skills/application-implementation-workflow/SKILL.md#phase-3--correction-loop), [independent-implementation-review: Correction re-review](../skills/independent-implementation-review/SKILL.md#correction-re-review), [CONTRIBUTING: Correct and re-review](../CONTRIBUTING.md#5-correct-and-re-review) |
+| **Who acts** | Agent #1 corrects, in a new invocation. Agent #2 re-reviews the complete corrected artifact, in its own. When three correction cycles have completed and blocking findings remain, correction pauses, and Agent #2 leads a bounded, diagnostic loop investigation before a fourth correction. Correction resumes only on the investigation's recorded basis, and some resumptions require a recorded Workflow Owner decision. The threshold is not a maximum, and it never approves, waives review, or relaxes acceptance criteria. |
+| **Record** | `[AGENT #1 — CORRECTION]`, then a new `[AGENT #2 — INDEPENDENT REVIEW]`. Each correction record goes where the disposition it addresses was posted: the originating issue, or the pull request after a PR review. Both records state the correction cycle and the implementation sequence, counted across the issue and its pull requests, and the review record states whether the churn trigger was applied. A loop investigation is a prose comment on the governing issue, with no evidence block. |
+| **Source kind** | Floor rule [F6](../docs/responsibility-floor.md#rules): a correction does not restore approval; only the re-review does. The investigation threshold is a skill rule, fixed at three cycles and not configurable. |
+| **Defined in** | [application-implementation-workflow: Phase 3](../skills/application-implementation-workflow/SKILL.md#phase-3--correction-loop), [Correction-loop investigation](../skills/application-implementation-workflow/SKILL.md#correction-loop-investigation), [independent-implementation-review: Correction re-review](../skills/independent-implementation-review/SKILL.md#correction-re-review), [CONTRIBUTING: Correct and re-review](../CONTRIBUTING.md#5-correct-and-re-review) |
 
 ### 5. Commit and pull request
 
@@ -120,7 +120,7 @@ Gates 7 to 11 are conditions of the merge decision. They hold together on the cu
 | --- | --- |
 | **Question** | Does the project accept this change? |
 | **Who acts** | The configured change acceptor, a human. |
-| **Record** | A GitHub approving review on the pull request. For a pull request authored by a sole maintainer, the lead maintainer may instead record explicit acceptance in a comment on the pull request, after independent approval. That comment is not an approving review. |
+| **Record** | A GitHub approving review on the pull request. For a pull request authored by a sole maintainer, the lead maintainer instead records explicit acceptance, after independent approval, in a structured [maintainer-acceptance comment](../GOVERNANCE.md#the-maintainer-acceptance-comment) on the pull request. That comment is not an approving review. |
 | **Source kind** | Floor rule [F11](../docs/responsibility-floor.md#rules). The role is named at [E8](../docs/extension-points.md#e8-human-authorities). |
 | **Defined in** | [GOVERNANCE: Review requirements](../GOVERNANCE.md#review-requirements), [GOVERNANCE: Pull requests authored by a sole maintainer](../GOVERNANCE.md#pull-requests-authored-by-a-sole-maintainer), [CONTRIBUTING: Maintainer approval and merge](../CONTRIBUTING.md#7-maintainer-approval-and-merge) |
 
@@ -173,5 +173,5 @@ Option B, commit-stage review of a pushed branch, is available under the [#99 de
 
 - **Configured values.** Builder Garage's extension-point values are in [`.garage/config.yaml`](../.garage/config.yaml), and [GOVERNANCE](../GOVERNANCE.md#workflow-owner) explains them. Its integration branch is `staging`, its release branch is `main`, and its Workflow Owner, currently the lead maintainer, is the product-intent acceptor.
 - **Required checks.** Eight checks are required on both `staging` and `main`, as decided under [D-C](https://github.com/bdonaldharris/builder-garage/issues/140#issuecomment-6999760359) and recorded in [Repository configuration: Required checks](../docs/repository-configuration.md#required-checks).
-- **Sole maintainer.** While the lead maintainer is the only maintainer, gate 10 for the lead maintainer's own pull requests may be recorded as an explicit acceptance comment. The rulesets that permit this, with zero required approvals on both protected branches, are decided ([#120 decision](https://github.com/bdonaldharris/builder-garage/issues/120#issuecomment-6962490422), item 7) and recorded in [Repository configuration: Sole maintainer](../docs/repository-configuration.md#sole-maintainer).
+- **Sole maintainer.** While the lead maintainer is the only maintainer, gate 10 for the lead maintainer's own pull requests is recorded as a structured [maintainer-acceptance comment](../GOVERNANCE.md#the-maintainer-acceptance-comment). The rulesets that permit this, with zero required approvals on both protected branches, are decided ([#120 decision](https://github.com/bdonaldharris/builder-garage/issues/120#issuecomment-6962490422), item 7) and recorded in [Repository configuration: Sole maintainer](../docs/repository-configuration.md#sole-maintainer).
 - **Small corrections.** Builder Garage enables [E4](../docs/extension-points.md#e4-small-correction-entry-path). See [CONTRIBUTING: Small corrections](../CONTRIBUTING.md#small-corrections).

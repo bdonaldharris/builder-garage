@@ -175,55 +175,23 @@ invalid is refused with the reason.
   garage config set workflow-owner "lead maintainer:alice"`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			o, err := lookupOption(args[0])
-			if err != nil {
-				return err
-			}
-			if o.kind != optionValue {
-				return wrongVerb(o, "set")
-			}
-			var companions []func(*projectConfig) error
-			for flag, owner := range setCompanions {
+			companions := map[string][]string{}
+			for flag := range setCompanions {
 				if !cmd.Flags().Changed(flag) {
 					continue
 				}
-				if owner != o.name {
-					return fmt.Errorf("--%s is set together with %s, not %s", flag, owner, o.name)
-				}
-				companion, _ := optionByName(flag)
 				switch flag {
 				case "automated-reviewer-request":
-					companions = append(companions, func(c *projectConfig) error { return companion.set(c, request) })
+					companions[flag] = []string{request}
 				case "small-correction-classifier":
-					companions = append(companions, func(c *projectConfig) error { return companion.set(c, classifier) })
+					companions[flag] = []string{classifier}
 				case "small-corrections-without-issue":
-					companions = append(companions, func(c *projectConfig) error {
-						return companion.set(c, strconv.FormatBool(withoutIssue))
-					})
+					companions[flag] = []string{strconv.FormatBool(withoutIssue)}
 				case "discovery-trigger":
-					companions = append(companions, func(c *projectConfig) error {
-						companion.unset(c)
-						for _, t := range triggers {
-							if err := companion.add(c, t); err != nil {
-								return err
-							}
-						}
-						return nil
-					})
+					companions[flag] = triggers
 				}
 			}
-			value := args[1]
-			return runConfigChange(cmd, yes, configChange{apply: func(c *projectConfig) error {
-				if err := o.set(c, value); err != nil {
-					return err
-				}
-				for _, apply := range companions {
-					if err := apply(c); err != nil {
-						return err
-					}
-				}
-				return nil
-			}})
+			return runConfigRequest(cmd, yes, configRequest{Verb: verbSet, Settings: args[:1], Value: args[1], Companions: companions})
 		},
 	}
 	f := cmd.Flags()
@@ -253,25 +221,7 @@ configuration invalid, provided that the result is valid.
 ` + settingsHelp(optionValue, optionList, optionRetired),
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var options []configOption
-			for _, name := range args {
-				o, err := lookupOption(name)
-				if err != nil {
-					return err
-				}
-				if o.required {
-					return fmt.Errorf("%s is required and cannot be unset; give it a new value with \"garage config set %s\" instead",
-						o.name, o.name)
-				}
-				options = append(options, o)
-			}
-			retired := len(options) == 1 && options[0].kind == optionRetired
-			return runConfigChange(cmd, yes, configChange{retiredUnset: retired, apply: func(c *projectConfig) error {
-				for _, o := range options {
-					o.unset(c)
-				}
-				return nil
-			}})
+			return runConfigRequest(cmd, yes, configRequest{Verb: verbUnset, Settings: args})
 		},
 	}
 	addYesFlag(cmd, &yes)
@@ -294,15 +244,7 @@ confirmed with.
   garage config add release-condition "migration|a change alters the schema|a tested rollback"`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			o, err := lookupOption(args[0])
-			if err != nil {
-				return err
-			}
-			if o.kind != optionList {
-				return wrongVerb(o, "add")
-			}
-			value := args[1]
-			return runConfigChange(cmd, yes, configChange{apply: func(c *projectConfig) error { return o.add(c, value) }})
+			return runConfigRequest(cmd, yes, configRequest{Verb: verbAdd, Settings: args[:1], Value: args[1]})
 		},
 	}
 	addYesFlag(cmd, &yes)
@@ -322,15 +264,7 @@ inspection condition's exact text. Removing the last item removes the setting.
 		Example: `  garage config remove manual go`,
 		Args:    cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			o, err := lookupOption(args[0])
-			if err != nil {
-				return err
-			}
-			if o.kind != optionList {
-				return wrongVerb(o, "remove")
-			}
-			key := args[1]
-			return runConfigChange(cmd, yes, configChange{apply: func(c *projectConfig) error { return o.remove(c, key) }})
+			return runConfigRequest(cmd, yes, configRequest{Verb: verbRemove, Settings: args[:1], Value: args[1]})
 		},
 	}
 	addYesFlag(cmd, &yes)
@@ -341,7 +275,11 @@ func addYesFlag(cmd *cobra.Command, yes *bool) {
 	cmd.Flags().BoolVarP(yes, "yes", "y", false, "write the change without asking for confirmation")
 }
 
-func runConfigChange(cmd *cobra.Command, yes bool, change configChange) error {
+func runConfigRequest(cmd *cobra.Command, yes bool, req configRequest) error {
+	change, err := buildConfigChange(req)
+	if err != nil {
+		return err
+	}
 	dir, err := currentDir()
 	if err != nil {
 		return err
@@ -503,6 +441,15 @@ func writeConfigSummary(w io.Writer, cfg projectConfig) error {
 		row("E11", "release branch", *pc.ReleaseBranch+" (hotfix-designated issues only)")
 	} else {
 		row("E11", "release branch", "none (default); no hotfix path")
+	}
+	if pc.Stacks != nil && len(*pc.Stacks) > 0 {
+		var stacks []string
+		for _, s := range *pc.Stacks {
+			stacks = append(stacks, fmt.Sprintf("#%d %s", s.RegistryIssue, s.State))
+		}
+		row("E12", "stacked pull requests", strings.Join(stacks, ", "))
+	} else {
+		row("E12", "stacked pull requests", "none (default); disabled")
 	}
 
 	b.WriteString("\nTooling:\n")

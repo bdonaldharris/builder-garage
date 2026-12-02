@@ -181,21 +181,142 @@ func parseWorkflowRecords(comments []ghComment, location string) []workflowRecor
 // workflowMarker returns the marker on the first non-empty line of body and
 // the text after that line.
 func workflowMarker(body string) (string, string, bool) {
+	line, rest, ok := firstNonEmptyLine(body)
+	if !ok {
+		return "", "", false
+	}
+	switch line {
+	case markerImplementation, markerCorrection, markerReview, markerReviewRequest:
+		return line, rest, true
+	}
+	return "", "", false
+}
+
+// firstNonEmptyLine returns the trimmed first non-empty line of body and the
+// text after that line.
+func firstNonEmptyLine(body string) (string, string, bool) {
 	body = strings.ReplaceAll(body, "\r\n", "\n")
 	for {
 		line, rest, more := strings.Cut(body, "\n")
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			switch trimmed {
-			case markerImplementation, markerCorrection, markerReview, markerReviewRequest:
-				return trimmed, rest, true
-			}
-			return "", "", false
+			return trimmed, rest, true
 		}
 		if !more {
 			return "", "", false
 		}
 		body = rest
 	}
+}
+
+// markerAcceptance opens a structured maintainer-acceptance record: the
+// sole-maintainer exception's evidence of human change acceptance (#262
+// decisions D1–D4). It is not a workflow marker, and the record is never
+// parsed as a workflow record.
+const markerAcceptance = "[MAINTAINER — ACCEPTANCE]"
+
+// acceptanceBlock is a garage-acceptance version 1 block.
+type acceptanceBlock struct {
+	GarageAcceptance int    `yaml:"garage_acceptance"`
+	PullRequest      int    `yaml:"pull_request"`
+	Head             string `yaml:"head"`
+	AcceptedBy       string `yaml:"accepted_by"`
+	Acceptance       string `yaml:"acceptance"`
+	RecordedBy       string `yaml:"recorded_by"`
+}
+
+// acceptanceRecord is one pull request comment that opens with the
+// maintainer-acceptance marker.
+type acceptanceRecord struct {
+	Comment ghComment
+	Block   *acceptanceBlock
+	// Problem is why the record's block could not be decoded; validate
+	// reports the remaining reasons.
+	Problem string
+}
+
+// parseAcceptanceRecords returns the maintainer-acceptance records among a
+// pull request's comments, in their original order. Only a comment whose
+// first non-empty line is the marker is a record.
+func parseAcceptanceRecords(comments []ghComment) []acceptanceRecord {
+	var records []acceptanceRecord
+	for _, c := range comments {
+		line, rest, ok := firstNonEmptyLine(c.Body)
+		if !ok || line != markerAcceptance {
+			continue
+		}
+		rec := acceptanceRecord{Comment: c}
+		raw, found := firstYAMLBlock(rest)
+		if !found {
+			rec.Problem = "it has no fenced YAML block"
+		} else if block, err := decodeAcceptanceBlock(raw); err != nil {
+			rec.Problem = err.Error()
+		} else {
+			rec.Block = block
+		}
+		records = append(records, rec)
+	}
+	return records
+}
+
+// decodeAcceptanceBlock strictly decodes one YAML document: unknown keys and
+// trailing documents are errors.
+func decodeAcceptanceBlock(raw string) (*acceptanceBlock, error) {
+	decoder := yaml.NewDecoder(bytes.NewReader([]byte(raw)))
+	decoder.KnownFields(true)
+	var block acceptanceBlock
+	if err := decoder.Decode(&block); err != nil {
+		return nil, fmt.Errorf("its block is not valid: %s", oneLine(err.Error()))
+	}
+	var extra yaml.Node
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, errors.New("its block holds more than one YAML document")
+	}
+	return &block, nil
+}
+
+// validate returns why the record is not evidence of acceptance for the pull
+// request numbered number and authored by prAuthor, or "" when it is. It
+// checks only what GitHub data shows: the block's form, the pull request,
+// the author's association, and that the posting account, accepted_by, and
+// the pull request author are one login. It never establishes sole-maintainer
+// status, change-acceptor authority, or an agent's authorization.
+func (r *acceptanceRecord) validate(number int, prAuthor string) string {
+	if r.Problem != "" {
+		return r.Problem
+	}
+	b := r.Block
+	switch {
+	case b.GarageAcceptance != 1:
+		return fmt.Sprintf("garage_acceptance is %d, not 1", b.GarageAcceptance)
+	case b.PullRequest < 1:
+		return "pull_request is missing"
+	case b.PullRequest != number:
+		return fmt.Sprintf("it names pull request #%d, not #%d", b.PullRequest, number)
+	case !objectNamePattern.MatchString(b.Head):
+		return "head is not a full commit SHA"
+	case b.AcceptedBy == "":
+		return "accepted_by is missing"
+	case b.Acceptance != "accepted":
+		return fmt.Sprintf("acceptance %q is not accepted", b.Acceptance)
+	case b.RecordedBy != "human" && b.RecordedBy != "agent_on_behalf":
+		return fmt.Sprintf("recorded_by %q is not human or agent_on_behalf", b.RecordedBy)
+	}
+	c := r.Comment
+	switch {
+	case c.Author == nil:
+		return "its posting account no longer exists"
+	case c.Author.Typename == "Bot":
+		return "it was posted by a bot account"
+	case !contains(countedAssociations, c.AuthorAssociation):
+		return fmt.Sprintf("its author's association %s does not count", c.AuthorAssociation)
+	case !strings.EqualFold(c.Author.Login, b.AcceptedBy):
+		return fmt.Sprintf("it was posted by %s, not by accepted_by %s", c.Author.Login, b.AcceptedBy)
+	case prAuthor == "":
+		return "the pull request author is unknown"
+	case !strings.EqualFold(prAuthor, b.AcceptedBy):
+		return fmt.Sprintf("accepted_by %s is not the pull request author %s", b.AcceptedBy, prAuthor)
+	}
+	return ""
 }
 
 // firstYAMLBlock returns the content of the first fenced yaml block in text.

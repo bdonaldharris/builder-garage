@@ -19,7 +19,7 @@ implementation
 
 <!--
 Exactly one of: implementation, promotion, hotfix, clean synchronization, conflicted synchronization.
-- implementation: an issue branch into staging, or a registered #192 stack/maintenance destination.
+- implementation: an issue branch into staging, or a registered destination of an active stack (E12).
 - promotion: release/vX.Y.Z-rc.N into main (docs/release-runbook.md).
 - hotfix: a hotfix-designated issue's branch into main.
 - clean synchronization: main into staging, without conflicts.
@@ -30,14 +30,14 @@ garage status checks the kind against the base and head it permits.
 ## Stack dependency
 
 <!--
-Only for one of the six issues enrolled by the Workflow Owner on #192. Its direct-prerequisite PR must already be bound in the counted registry; a planned entry with an omitted/null prerequisite PR cannot use this declaration to establish eligibility.
-Use the registered values; this section alone grants no destination exception.
+Only for an issue enrolled in an active stack (docs/stacked-pull-requests.md). Its direct-prerequisite PR must already be bound in the stack's registry; an entry with an unbound prerequisite PR cannot use this declaration to establish eligibility.
+Use the registered values; this section alone grants no stack destination.
 ```yaml
-garage_stack: 1
-program_issue: 192
+garage_stack: 2
+program_issue: <the stack's registry issue>
 sequence: <registered sequence>
-direct_prerequisite_issue: <registered issue>
-direct_prerequisite_pr: <registered pull request>
+direct_prerequisite_issue: <registered issue, or 0 for the first entry>
+direct_prerequisite_pr: <registered pull request, or 0 for the first entry>
 target_branch: <prerequisite branch, or its merge target after it lands>
 ```
 -->
@@ -45,13 +45,13 @@ target_branch: <prerequisite branch, or its merge target after it lands>
 ## Stack maintenance
 
 <!--
-Only for a correction or synchronization to an enrolled branch. Use a temporary
-maintenance/stack-192/... head. For a correction, include URLs for correction_record
+Only for a correction or synchronization to a branch of an active stack. Use a temporary
+maintenance/stack-<registry issue>/... head. For a correction, include URLs for correction_record
 and agent2_disposition; omit both fields for synchronization. For synchronization
 from staging, upstream_pr is 0; for direct-predecessor propagation, identify its registered PR.
 ```yaml
-garage_stack: 1
-program_issue: 192
+garage_stack: 2
+program_issue: <the stack's registry issue>
 entry_issue: <registered issue>
 purpose: correction | synchronize
 upstream: <staging or registered direct-predecessor branch>
