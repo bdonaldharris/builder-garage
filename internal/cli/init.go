@@ -834,7 +834,8 @@ func upgradeConfig(garageDir, configPath string, desired projectConfig, ask prom
 func withoutMissingRequired(cfg projectConfig) projectConfig {
 	probe := cfg
 	probe.Project = cloneProject(cfg.Project)
-	placeholder := &authority{Role: "placeholder"}
+	// The role must pass the placeholder check, which "placeholder" would not.
+	placeholder := &authority{Role: "unset"}
 	pc := projectOf(&probe)
 	if pc.Discovery == nil {
 		pc.Discovery = &discoveryChoice{Mode: discoveryJudgment}
