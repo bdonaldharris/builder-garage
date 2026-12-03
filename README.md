@@ -202,6 +202,8 @@ garage version
 
 The installer builds `garage` with the same flags as `make build`, and installs it in `~/.local/bin`. To install it somewhere else, use `--install-dir PATH`. It reports the version derived from the checkout, as described under [Versions](#versions); set `VERSION` to override it, as with `make build`. Running it again, for example after `git pull`, upgrades the installed binary in place.
 
+**PATH precedence note for contributors.** `~/.local/bin` typically precedes Homebrew (`$(brew --prefix)/bin`) and npm (via nvm) in PATH. If you have both a source build in `~/.local/bin` and a release binary installed through Homebrew or npm, the source build takes precedence: `garage version` reports the development version, not the release. For contributor development alongside a release install, use `./garage` from the repository root (after `make build`) to invoke the development binary explicitly without ambiguity. `install.sh` detects this conflict before installing and exits with a message; pass `--allow-shadow` to override it.
+
 - It may create the install directory. It never edits shell startup files or `PATH`. When the install directory isn't on `PATH`, it says what to add.
 - It stops, and installs nothing, when the Go version in `go.mod` isn't available. It never lets Go download a toolchain.
 - Apart from Go's own build and module caches, and a temporary build directory it removes, it writes nothing outside the install directory: not the checkout, and not any project.

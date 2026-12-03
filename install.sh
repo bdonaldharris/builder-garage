@@ -48,7 +48,7 @@ die() {
 
 usage() {
 	cat <<'EOF'
-Usage: ./install.sh [--install-dir PATH]
+Usage: ./install.sh [--install-dir PATH] [--allow-shadow]
        ./install.sh --release [--version vX.Y.Z] [--install-dir PATH]
        curl -fsSL https://raw.githubusercontent.com/bdonaldharris/builder-garage/vX.Y.Z/install.sh |
          sh -s -- --version vX.Y.Z [--install-dir PATH]
@@ -61,6 +61,8 @@ Options:
   --release            install a published release instead of building
   --version vX.Y.Z     the release to install (implies --release; default:
                        the latest release)
+  --allow-shadow       allow installing into a PATH position that would shadow
+                       another garage executable (a warning is still printed)
   -h, --help           show this help
 
 Environment (building from source only):
@@ -82,6 +84,7 @@ EOF
 install_dir=
 release=
 want_version=
+allow_shadow=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--install-dir)
@@ -108,6 +111,10 @@ while [ $# -gt 0 ]; do
 	--version=*)
 		want_version=${1#--version=}
 		release=1
+		shift
+		;;
+	--allow-shadow)
+		allow_shadow=1
 		shift
 		;;
 	-h | --help)
@@ -151,6 +158,55 @@ if [ -n "$release" ] || [ -z "$root" ]; then
 else
 	mode=source
 fi
+
+# Direction 2: check if install_dir precedes another garage in PATH.
+# Always run when install_dir is in PATH; response depends on whether
+# a garage already exists at the target (reinstall vs. new install).
+existing_at_target=
+if [ -e "$install_dir/garage" ]; then existing_at_target=1; fi
+
+case :${PATH:-}: in
+*:"$install_dir":* | *:"$install_dir"/:*)
+	shadowed=
+	found_install_dir=
+	old_IFS=$IFS
+	IFS=:
+	for dir in $PATH; do
+		IFS=$old_IFS
+		[ -n "$dir" ] || dir=.
+		norm="${dir%/}"
+		if [ -z "$found_install_dir" ]; then
+			[ "$norm" = "$install_dir" ] && found_install_dir=1
+		else
+			[ -x "$norm/garage" ] && [ "$norm" != "$install_dir" ] && { shadowed=$norm/garage; break; }
+		fi
+	done
+	IFS=$old_IFS
+	if [ -n "$shadowed" ]; then
+		if [ -z "$existing_at_target" ]; then
+			# New install would introduce a PATH conflict.
+			if [ -z "$allow_shadow" ]; then
+				printf '%s: source build would shadow an existing garage installation.\n\n' "$prog" >&2
+				printf '  Installing to: %s\n' "$install_dir" >&2
+				printf '  Shadowed binary: %s\n\n' "$shadowed" >&2
+				printf '  To proceed anyway: %s --allow-shadow\n' "$prog" >&2
+				printf '  To install elsewhere: %s --install-dir PATH\n\n' "$prog" >&2
+				printf 'Nothing was installed.\n' >&2
+				exit 1
+			else
+				printf '\nWarning: source build will shadow %s.\n' "$shadowed"
+			fi
+		else
+			# Reinstall preserving an existing conflict: proceed with diagnostic.
+			printf '\nNote: "garage" on your PATH also has %s, which follows %s.\n' \
+				"$shadowed" "$install_dir"
+			printf 'The existing PATH precedence is preserved by this reinstall.\n'
+			printf 'To resolve: %s --release, or remove %s, or use the absolute path.\n' \
+				"$prog" "$install_dir/garage"
+		fi
+	fi
+	;;
+esac
 
 build_dir=
 staged=
@@ -385,7 +441,9 @@ case :${PATH:-}: in
 *:"$install_dir":* | *:"$install_dir"/:*)
 	resolved=$(command -v garage 2>/dev/null || true)
 	if [ -n "$resolved" ] && [ "$resolved" != "$target" ]; then
-		printf '\nNote: "garage" on your PATH runs %s, which comes before %s.\n' "$resolved" "$target"
+		conflicting_ver=$("$resolved" version 2>/dev/null || echo 'unknown version')
+		printf '\nNote: "garage" on your PATH runs %s (%s), which comes before %s.\n' \
+			"$resolved" "$conflicting_ver" "$target"
 	fi
 	;;
 *)
