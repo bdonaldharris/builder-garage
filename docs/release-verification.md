@@ -210,7 +210,7 @@ Use one installation method at a time — Homebrew, npm, [`install.sh`](../insta
 
 ## Unexpected version after installation
 
-If `which garage` does not point to the expected installation prefix, or `garage version` reports an unexpected version, more than one `garage` is on your `PATH`.
+If `which garage` does not point to the expected installation prefix, or `garage version` reports an unexpected version, a PATH conflict is possible. Check the resolved executable before concluding that more than one `garage` is installed.
 
 **Identify the conflict:**
 
