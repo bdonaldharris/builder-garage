@@ -428,9 +428,11 @@ var detectDefaultBranch = func(projectDir string) string {
 
 // harnessNames are the display names of the supported skill-install targets.
 var harnessNames = map[string]string{
-	"claude-code": "Claude Code",
-	"codex":       "Codex",
-	"copilot-cli": "GitHub Copilot CLI",
+	"claude-code":  "Claude Code",
+	"codex":        "Codex",
+	"copilot-cli":  "GitHub Copilot CLI",
+	"cursor":       "Cursor",
+	"warp-desktop": "Warp desktop",
 }
 
 // guideNewConfiguration walks through every project choice that cfg does not

@@ -702,6 +702,18 @@ func TestHarnessVersionFromOutput(t *testing.T) {
 	}
 }
 
+func TestWarpDesktopTargetUsesDedicatedUnverifiedProbe(t *testing.T) {
+	if got := supportedSkillTargets["warp-desktop"].Default; got != "~/.warp/skills" {
+		t.Fatalf("Warp desktop default path = %q", got)
+	}
+	if got := otherReadPaths(resolvedTarget{Config: skillTarget{Harness: "warp-desktop"}, Root: "/home/test/.warp/skills"}, ".", "/home/test", func(string) string { return "" }); len(got) == 0 {
+		t.Fatal("Warp desktop collision paths are empty")
+	}
+	if _, err := probeWarpDesktopVersion(); err == nil || !strings.Contains(err.Error(), "standalone Warp Agent CLI is not used") {
+		t.Fatalf("probeWarpDesktopVersion() error = %v", err)
+	}
+}
+
 func TestSkillsUnverifiedHarnessIsAWarningOnly(t *testing.T) {
 	f := newSkillsFixture(t, "claude-code", "codex")
 	f.Versions["claude-code"] = "2.2.0"
