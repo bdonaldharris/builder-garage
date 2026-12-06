@@ -516,9 +516,28 @@ func checkStacks(p *configProblems, stacks []stackConfig) {
 	}
 }
 
+// checkAuthority validates an authority's role and members: single lines,
+// unique members, and real values rather than placeholders. Guided setup
+// already refuses placeholder answers, through the same checkNotPlaceholder
+// rule, so every path that sets or reads an authority agrees.
 func checkAuthority(p *configProblems, field string, a authority) {
 	checkLine(p, field+".role", a.Role)
+	checkPlaceholder(p, field+".role", a.Role)
 	checkUniqueLines(p, field+".members", a.Members)
+	for i, m := range a.Members {
+		checkPlaceholder(p, field+".members["+strconv.Itoa(i)+"]", m)
+	}
+}
+
+// checkPlaceholder reports a non-empty single-line value that is a placeholder.
+// Empty and multi-line values are reported by checkLine.
+func checkPlaceholder(p *configProblems, field, value string) {
+	if strings.TrimSpace(value) == "" || strings.ContainsAny(value, "\r\n") {
+		return
+	}
+	if err := checkNotPlaceholder(value); err != nil {
+		*p = append(*p, fmt.Sprintf("%s: %v", field, err))
+	}
 }
 
 func checkUniqueLines(p *configProblems, field string, values []string) {
