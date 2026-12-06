@@ -16,6 +16,7 @@
   | `codex` | `$CODEX_HOME/skills`, or `~/.codex/skills` |
   | `copilot-cli` | `$COPILOT_HOME/skills`, or `~/.copilot/skills` |
   | `cursor` | `~/.cursor/skills` (no override) |
+  | `warp-desktop` | `~/.warp/skills` (no override) |
 
 - **What Garage writes.** Garage writes only one directory per canonical skill, `<target>/<skill>/`, and one per delivered manual, `<target>/builder-garage-manual-<name>/`. It never changes or removes anything else in a target, such as `synced/`, `.trash/`, `.system/`, or another tool's skills.
 - **Its own state.** Garage keeps its manifest and backups under the user configuration directory (`os.UserConfigDir()`), in `builder-garage/`:
@@ -63,6 +64,7 @@ It also reports:
   | `claude-code` | the project's `.claude/skills` |
   | `codex` | `~/.agents/skills`, and the project's `.agents/skills` and `.codex/skills` |
   | `copilot-cli` | `~/.agents/skills` (only when `COPILOT_HOME` is unset or `~/.copilot`), and the project's `.github/skills`, `.agents/skills`, and `.claude/skills` |
+  | `warp-desktop` | `~/.agents/skills`, other documented global roots, and the project's documented harness skill roots |
 
 - **Harness version.** Garage runs each harness's `--version`. A version that differs from the target's `confirmed_version`, or that cannot be determined, is reported as **Unverified**. That is a warning, separate from skill integrity: the harness's behavior is not confirmed until it is re-tested.
 
@@ -85,6 +87,14 @@ sources), are reported as coverage limitations only. A candidate root or
 refuses and verify fails. A missing optional root is normal. A clean result
 means only no detected same-name collision in the inspected scope; it does
 not prove that Cursor has no other effective instruction.
+
+### Warp desktop identity
+
+Warp desktop is supported on macOS, Windows, and Linux. Garage manages its
+user-scoped `~/.warp/skills` root and does not use the standalone Warp Agent
+CLI as a desktop identity or version proxy. Until Warp exposes a stable desktop
+metadata probe across all three platforms, install and verify report this
+target as **Unverified** with that reason.
 
 Every collision names its skill and path. A conflicting Garage installation
 for Claude Code or Codex is identified as such. Garage never removes,
@@ -137,5 +147,5 @@ Ownership is per target directory. The last installation owns it, from whichever
 
 - Installing or verifying skills writes no GitHub state. It does not assign, invoke, wait for, or poll agents, and it does not advance workflow.
 - A Current result shows only that an installed copy matches this binary's embedded skills. It is not evidence that any workflow step happened.
-- Only user scope is supported. Project-scope installs, and harnesses other than the three confirmed ones, are not.
+- Only user scope is supported. Project-scope installs are not.
 - The harness behavior behind the paths and collisions was confirmed on macOS by #37. Behavior on Linux and Windows has not been confirmed.

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -91,6 +92,9 @@ func harnessVersionFrom(output string) string {
 // probeHarnessVersion runs "<harness command> --version" and returns the
 // first version number in its output.
 func probeHarnessVersion(ctx context.Context, harness string) (string, error) {
+	if harness == "warp-desktop" {
+		return probeWarpDesktopVersion()
+	}
 	name, ok := harnessCommands[harness]
 	if !ok {
 		return "", fmt.Errorf("unknown harness %q", harness)
@@ -111,6 +115,13 @@ func probeHarnessVersion(ctx context.Context, harness string) (string, error) {
 	return version, nil
 }
 
+// The standalone Warp Agent CLI is not a desktop identity proxy. Until Warp
+// exposes a stable desktop metadata probe on every supported platform, keep
+// the result explicitly unverified rather than guessing.
+func probeWarpDesktopVersion() (string, error) {
+	return "", fmt.Errorf("Warp desktop identity is not exposed by a stable probe on %s; standalone Warp Agent CLI is not used", runtime.GOOS)
+}
+
 // harnessCheck is what Garage observed about a target's harness version.
 type harnessCheck struct {
 	Confirmed bool
@@ -122,6 +133,9 @@ func checkHarness(ctx context.Context, env skillsEnv, target skillTarget) harnes
 	observed, err := env.ProbeHarness(ctx, target.Harness)
 	switch {
 	case err != nil:
+		if target.ConfirmedVersion == "unverified" {
+			return harnessCheck{Reason: fmt.Sprintf("the installed version could not be determined (%v)", err)}
+		}
 		return harnessCheck{Reason: fmt.Sprintf("the installed version could not be determined (%v); confirmed with %s",
 			err, target.ConfirmedVersion)}
 	case observed != target.ConfirmedVersion:
@@ -183,6 +197,11 @@ func otherReadPaths(target resolvedTarget, projectDir, home string, getenv func(
 			paths = append(paths, agentsHome)
 		}
 		paths = append(paths, project(".github/skills"), project(".agents/skills"), project(".claude/skills"))
+	case "warp-desktop":
+		paths = append(paths, agentsHome,
+			filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".codex", "skills"), filepath.Join(home, ".cursor", "skills"),
+			project(".warp/skills"), project(".agents/skills"), project(".claude/skills"), project(".codex/skills"),
+			project(".cursor/skills"), project(".github/skills"), project(".copilot/skills"), project(".factory/skills"), project(".gemini/skills"))
 	}
 	var out []string
 	for _, p := range paths {
