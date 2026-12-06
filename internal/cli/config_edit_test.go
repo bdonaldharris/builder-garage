@@ -92,9 +92,24 @@ func TestConfigShowNamesEverySetting(t *testing.T) {
 		"Workflow Owner (workflow-owner)",
 		"Manuals (manual)",
 		"Skills installed for (skill-target)",
+		// companion settings previously omitted
+		"(automated-reviewer-request)",
+		"(small-corrections-without-issue)",
+		"(discovery-trigger)",
+		"(small-correction-classifier)",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("show output lacks %q:\n%s", want, stdout)
+		}
+	}
+	// Every non-retired option in the registry must appear in show's output so
+	// that a setting added later cannot be silently omitted.
+	for _, o := range allOptions() {
+		if o.kind == optionRetired {
+			continue
+		}
+		if !strings.Contains(stdout, "("+o.name+")") {
+			t.Errorf("show output lacks setting %q (registry-driven check):\n%s", o.name, stdout)
 		}
 	}
 	assertNoSchemaTerms(t, "show", stdout)

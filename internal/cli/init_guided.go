@@ -890,6 +890,13 @@ func describeConfiguration(cfg projectConfig) []summaryLine {
 		s := settingByPath(strings.Split(field, "."))
 		lines = append(lines, summaryLine{label: s.label, value: value, name: s.options[0].name})
 	}
+	// addOpt adds a line for a companion option that shares a configSetting with
+	// another option: it uses the option's about text as its label.
+	addOpt := func(name, value string) {
+		o, _ := optionByName(name)
+		label := strings.ToUpper(o.about[:1]) + o.about[1:]
+		lines = append(lines, summaryLine{label: label, value: value, name: name})
+	}
 
 	if pc.IntegrationBranch != nil {
 		add("project.integration_branch", *pc.IntegrationBranch)
@@ -906,6 +913,11 @@ func describeConfiguration(cfg projectConfig) []summaryLine {
 	} else {
 		add("project.automated_reviewer", def("none"))
 	}
+	if r := pc.AutomatedReviewer; r != nil && r.Request != "" {
+		addOpt("automated-reviewer-request", r.Request)
+	} else {
+		addOpt("automated-reviewer-request", def("none"))
+	}
 	if smallCorrectionsEnabled(&cfg) {
 		v := "allowed when the small-correction classifier decides; an issue is required"
 		if sc := pc.SmallCorrections; sc.WithoutIssue != nil && *sc.WithoutIssue {
@@ -917,12 +929,22 @@ func describeConfiguration(cfg projectConfig) []summaryLine {
 	} else {
 		add("project.small_corrections", def("not allowed; every change gets independent review"))
 	}
+	if sc := pc.SmallCorrections; sc != nil && sc.WithoutIssue != nil {
+		addOpt("small-corrections-without-issue", fmt.Sprint(*sc.WithoutIssue))
+	} else {
+		addOpt("small-corrections-without-issue", def("false"))
+	}
 	if d := pc.Discovery; d != nil {
 		if d.Mode == discoveryTriggers && d.Triggers != nil {
 			add("project.discovery", "required when: "+names(*d.Triggers))
 		} else {
 			add("project.discovery", "the implementer decides; the Workflow Owner can require it")
 		}
+	}
+	if d := pc.Discovery; d != nil && d.Mode == discoveryTriggers && d.Triggers != nil && len(*d.Triggers) > 0 {
+		addOpt("discovery-trigger", names(*d.Triggers))
+	} else {
+		addOpt("discovery-trigger", def("none"))
 	}
 	if pc.ReleaseConditions != nil && len(*pc.ReleaseConditions) > 0 {
 		var n []string
@@ -952,6 +974,8 @@ func describeConfiguration(cfg projectConfig) []summaryLine {
 	} {
 		if c.value != nil {
 			add("project.authorities."+c.field, describeAuthority(*c.value))
+		} else if c.field == "small_correction_classifier" {
+			add("project.authorities."+c.field, def("none; applies when small corrections are enabled"))
 		}
 	}
 	if ui := pc.UserFacingInspection; ui != nil && len(ui.AdditionalConditions) > 0 {
