@@ -22,7 +22,7 @@ type configRequest struct {
 	// Value is the new value for set and add, and the item name for remove.
 	Value string `json:"value"`
 	// Companions maps a companion setting's name to its values; only
-	// discovery-trigger takes more than one.
+	// discovery-trigger and suggestions-category take more than one.
 	Companions map[string][]string `json:"companions,omitempty"`
 }
 

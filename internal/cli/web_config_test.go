@@ -388,6 +388,11 @@ func TestWebConfigWritesWhatTheCLIWrites(t *testing.T) {
 		},
 		{set("discovery", "implementer-judgment")},
 		{{Verb: verbUnset, Settings: []string{"small-corrections", "small-correction-classifier", "small-corrections-without-issue"}}},
+		{{Verb: verbSet, Settings: []string{"suggestions-backlog"}, Value: "discussions", Companions: map[string][]string{
+			"suggestions-category": {"engineering-suggestions|a non-blocking improvement", "q-a|a question about intended behavior"}}}},
+		{{Verb: verbAdd, Settings: []string{"suggestions-category"}, Value: "design-ideas|a design idea"}},
+		{{Verb: verbRemove, Settings: []string{"suggestions-category"}, Value: "q-a"}},
+		{set("suggestions-backlog", "#24")},
 	}
 	_, cliPath := writeConfig(t, commentedConfigYAML)
 	f := newWebConfigFixture(t, commentedConfigYAML)
@@ -421,6 +426,8 @@ func TestWebConfigRefusesWhatTheCLIRefuses(t *testing.T) {
 			Companions: map[string][]string{"discovery-trigger": {"a|b"}}}},
 		{"incomplete dependent change", validConfigYAML, set("small-corrections", "enabled")},
 		{"invalid value", validConfigYAML, set("suggestions-backlog", "24")},
+		{"discussions without a category", validConfigYAML, set("suggestions-backlog", "discussions")},
+		{"a category without discussions", validConfigYAML, configRequest{Verb: verbAdd, Settings: []string{"suggestions-category"}, Value: "ideas|an idea"}},
 		{"bad list item", validConfigYAML, configRequest{Verb: verbAdd, Settings: []string{"stack"}, Value: "nonsense"}},
 		{"remove a missing item", validConfigYAML, configRequest{Verb: verbRemove, Settings: []string{"manual"}, Value: "go"}},
 		{"invalid file", invalid, set("integration-branch", "main")},
@@ -651,5 +658,36 @@ func TestWebConfigurationViewAndNavigation(t *testing.T) {
 	}
 	if rr := f.request(http.MethodGet, "configuration/x", nil, webRequestOptions{}); rr.Code != http.StatusNotFound {
 		t.Errorf("an unknown view = %d, want 404", rr.Code)
+	}
+}
+
+// TestWebConfigChoosesDiscussionsAsTheEditorDoes sends the commands the
+// dashboard's suggestions control sends when Discussions is chosen: the
+// destination, then each category, as one consolidated change. It writes what
+// the CLI writes when the categories are set together with the destination.
+func TestWebConfigChoosesDiscussionsAsTheEditorDoes(t *testing.T) {
+	_, cliPath := writeConfig(t, commentedConfigYAML)
+	if _, _, err := runCLI(t, "dev", "config", "set", "suggestions-backlog", "discussions",
+		"--suggestions-category", "engineering-suggestions|a non-blocking improvement",
+		"--suggestions-category", "q-a|a question about intended behavior", "--yes"); err != nil {
+		t.Fatalf("CLI: %v", err)
+	}
+	f := newWebConfigFixture(t, commentedConfigYAML)
+	f.change(
+		set("suggestions-backlog", "discussions"),
+		configRequest{Verb: verbAdd, Settings: []string{"suggestions-category"}, Value: "engineering-suggestions|a non-blocking improvement"},
+		configRequest{Verb: verbAdd, Settings: []string{"suggestions-category"}, Value: "q-a|a question about intended behavior"},
+	)
+	if web, cli := readFile(t, f.path), readFile(t, cliPath); web != cli {
+		t.Fatalf("the web wrote:\n%s\nthe CLI wrote:\n%s", web, cli)
+	}
+	assertValidFile(t, f.path)
+
+	options, _ := viewOptions(f.view())
+	if got := options["suggestions-backlog"].Values; !slices.Equal(got, []string{"discussions"}) {
+		t.Errorf("suggestions-backlog values = %v", got)
+	}
+	if got := options["suggestions-category"].Values; len(got) != 2 {
+		t.Errorf("suggestions-category values = %v", got)
 	}
 }

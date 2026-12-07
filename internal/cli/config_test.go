@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // validConfigYAML is a complete, valid configuration that the cases below
@@ -39,6 +41,13 @@ func TestDecodeConfigIsStrict(t *testing.T) {
 		"wrong type":            "schema_version: two\n",
 		"two documents":         "schema_version: 2\n---\nschema_version: 2\n",
 		"empty":                 "",
+		// The suggestions backlog (E7) is decoded by its own unmarshaler,
+		// which the decoder's strictness does not reach.
+		"unknown E7 key": "schema_version: 2\nproject:\n  suggestions_backlog:\n    destination: discussions\n    repo: other\n",
+		"unknown E7 category key": "schema_version: 2\nproject:\n  suggestions_backlog:\n    destination: discussions\n" +
+			"    categories:\n      - {name: ideas, applies_when: x, emoji: bulb}\n",
+		"E7 sequence":      "schema_version: 2\nproject:\n  suggestions_backlog: [\"#24\"]\n",
+		"E7 category type": "schema_version: 2\nproject:\n  suggestions_backlog:\n    destination: discussions\n    categories: ideas\n",
 	}
 	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -120,6 +129,24 @@ func TestValidateReportsEachInvalidValue(t *testing.T) {
 			"    mode: implementer-judgment\n    triggers:\n      - {name: a, applies_when: x}\n", 1), "apply only when mode is"},
 		{"E6 evidence", validConfigYAML + "  release_conditions:\n    - {name: a, applies_when: x, required_evidence: \"\"}\n", "required_evidence must not be empty"},
 		{"E7 reference", validConfigYAML + "  suggestions_backlog: issue-24\n", "project.suggestions_backlog (E7)"},
+		{"E7 empty reference", validConfigYAML + "  suggestions_backlog: \"\"\n", "project.suggestions_backlog (E7)"},
+		{"E7 destination", validConfigYAML + "  suggestions_backlog:\n    destination: issues\n    categories:\n      - {name: ideas, applies_when: x}\n",
+			"project.suggestions_backlog.destination (E7) must be \"discussions\""},
+		{"E7 empty mapping", validConfigYAML + "  suggestions_backlog: {}\n", "project.suggestions_backlog.destination (E7)"},
+		{"E7 no categories", validConfigYAML + "  suggestions_backlog:\n    destination: discussions\n", "categories (E7) must list at least one"},
+		{"E7 empty categories", validConfigYAML + "  suggestions_backlog:\n    destination: discussions\n    categories: []\n", "categories (E7) must list at least one"},
+		{"E7 empty slug", validConfigYAML + "  suggestions_backlog:\n    destination: discussions\n    categories:\n      - {name: \"\", applies_when: x}\n",
+			"categories (E7)[0].name must not be empty"},
+		{"E7 slug with space", validConfigYAML + "  suggestions_backlog:\n    destination: discussions\n    categories:\n      - {name: Show and tell, applies_when: x}\n",
+			"categories (E7)[0].name must be the category's slug"},
+		{"E7 slug with bar", validConfigYAML + "  suggestions_backlog:\n    destination: discussions\n    categories:\n      - {name: \"a|b\", applies_when: x}\n",
+			"categories (E7)[0].name must be the category's slug"},
+		{"E7 duplicate slug", validConfigYAML + "  suggestions_backlog:\n    destination: discussions\n    categories:\n      - {name: ideas, applies_when: x}\n      - {name: ideas, applies_when: y}\n",
+			"duplicate name"},
+		{"E7 missing applies_when", validConfigYAML + "  suggestions_backlog:\n    destination: discussions\n    categories:\n      - {name: ideas}\n",
+			"categories (E7)[0].applies_when must not be empty"},
+		{"E7 too many categories", validConfigYAML + "  suggestions_backlog:\n    destination: discussions\n    categories:\n" +
+			strings.Repeat("      - {name: c, applies_when: x}\n", 26), "lists 26 categories; a repository has at most 25"},
 		{"E8 workflow owner", strings.Replace(validConfigYAML, "    workflow_owner:\n      role: lead maintainer\n", "", 1), "workflow_owner (E8) is required"},
 		{"E8 empty role", strings.Replace(validConfigYAML, "role: maintainer", "role: \"\"", 1), "change_acceptor (E8).role must not be empty"},
 		{"E8 duplicate member", strings.Replace(validConfigYAML, "role: maintainer", "role: maintainer\n      members: [a, a]", 1), "listed more than once"},
@@ -361,5 +388,96 @@ func TestConfigValidateReportsTheReleaseBranch(t *testing.T) {
 	}
 	if want := "E11  release branch               main (hotfix-designated issues only)"; !strings.Contains(stdout, want) {
 		t.Errorf("stdout does not contain %q:\n%s", want, stdout)
+	}
+}
+
+func TestSuggestionsBacklogForms(t *testing.T) {
+	discussions := validConfigYAML + `  suggestions_backlog:
+    destination: discussions
+    categories:
+      - name: engineering-suggestions
+        applies_when: a non-blocking improvement noticed in review
+      - name: q-a
+        applies_when: a question about intended behavior
+`
+	cases := map[string]struct {
+		content    string
+		ref        string
+		categories []string
+		omitted    bool
+	}{
+		"issue":       {content: validConfigYAML + "  suggestions_backlog: \"#24\"\n", ref: "#24"},
+		"none":        {content: validConfigYAML + "  suggestions_backlog: none\n", ref: "none"},
+		"omitted":     {content: validConfigYAML, omitted: true},
+		"null":        {content: validConfigYAML + "  suggestions_backlog:\n", omitted: true},
+		"discussions": {content: discussions, categories: []string{"engineering-suggestions", "q-a"}},
+		// An alias to a scalar decoded before the Discussions form existed.
+		"alias": {content: validConfigYAML + "  pr_review_triggers:\n    - name: &ref \"#24\"\n      applies_when: x\n  suggestions_backlog: *ref\n", ref: "#24"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg := decodeOrFail(t, c.content)
+			if problems := validateConfig(cfg); problems != nil {
+				t.Fatalf("unexpected problems: %v", problems)
+			}
+			b := cfg.Project.SuggestionsBacklog
+			if c.omitted {
+				if b != nil {
+					t.Fatalf("SuggestionsBacklog = %+v, want omitted", b)
+				}
+				return
+			}
+			if b == nil {
+				t.Fatal("SuggestionsBacklog is nil")
+			}
+			if b.Ref != c.ref {
+				t.Errorf("Ref = %q, want %q", b.Ref, c.ref)
+			}
+			if c.categories == nil {
+				if b.Discussions != nil {
+					t.Errorf("Discussions = %+v, want nil", b.Discussions)
+				}
+				return
+			}
+			if b.Discussions == nil || b.Discussions.Destination != backlogDiscussions {
+				t.Fatalf("Discussions = %+v, want the discussions destination", b.Discussions)
+			}
+			if got := namedConditionNames(b.Discussions.Categories); strings.Join(got, ",") != strings.Join(c.categories, ",") {
+				t.Errorf("categories = %v, want %v", got, c.categories)
+			}
+		})
+	}
+}
+
+// TestSuggestionsBacklogScalarEncodesUnchanged pins that a configuration
+// written before the Discussions form encodes its suggestions backlog as the
+// same plain scalar.
+func TestSuggestionsBacklogScalarEncodesUnchanged(t *testing.T) {
+	for _, ref := range []string{"#24", "none"} {
+		out, err := yaml.Marshal(struct {
+			B *suggestionsBacklog `yaml:"suggestions_backlog"`
+		}{&suggestionsBacklog{Ref: ref}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, _ := yaml.Marshal(struct {
+			B *string `yaml:"suggestions_backlog"`
+		}{&ref})
+		if string(out) != string(want) {
+			t.Errorf("encoded %q as %q, want %q", ref, out, want)
+		}
+	}
+}
+
+// TestSuggestionsBacklogDiscussionsIsRefusedByOlderSchema shows the
+// older-binary limitation: a decoder that knows E7 only as a string refuses
+// the Discussions form with an explicit error.
+func TestSuggestionsBacklogDiscussionsIsRefusedByOlderSchema(t *testing.T) {
+	var old struct {
+		B *string `yaml:"suggestions_backlog"`
+	}
+	err := yaml.Unmarshal([]byte("suggestions_backlog:\n  destination: discussions\n  categories:\n    - {name: ideas, applies_when: x}\n"), &old)
+	if err == nil || !strings.Contains(err.Error(), "cannot unmarshal !!map into string") {
+		t.Fatalf("an older string-only decoder = %v, want an explicit refusal", err)
 	}
 }

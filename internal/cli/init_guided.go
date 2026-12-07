@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // The guided setup asks plain-language questions in an interactive terminal.
@@ -719,6 +720,7 @@ func (g guide) askSuggestionsBacklog(pc *projectChoices) error {
 		{label: fmt.Sprintf("In this repository's issue named %q", defaultSuggestionsIssue)},
 		{label: "In a specific issue"},
 		{label: "In the review record that raised them; no separate issue"},
+		{label: "In GitHub Discussions, in categories already created in this repository"},
 	}, 0)
 	if err != nil {
 		return err
@@ -735,12 +737,76 @@ func (g guide) askSuggestionsBacklog(pc *projectChoices) error {
 			return err
 		}
 		ref = "#" + strings.TrimPrefix(strings.TrimSpace(ref), "#")
-		pc.SuggestionsBacklog = &ref
+		pc.SuggestionsBacklog = &suggestionsBacklog{Ref: ref}
 	case 2:
-		none := backlogNone
-		pc.SuggestionsBacklog = &none
+		pc.SuggestionsBacklog = &suggestionsBacklog{Ref: backlogNone}
+	case 3:
+		list, err := g.askDiscussionCategories()
+		if err != nil {
+			return err
+		}
+		pc.SuggestionsBacklog = &suggestionsBacklog{Discussions: &discussionsBacklog{Destination: backlogDiscussions, Categories: &list}}
 	}
 	return nil
+}
+
+// discussionCategoriesIntro explains that categories must already exist:
+// Garage names them, and never creates or checks them.
+const discussionCategoriesIntro = "Each suggestion becomes its own discussion in one of the categories you name.\n" +
+	"Categories are created by a person in the repository's GitHub settings, under\n" +
+	"Discussions. Garage only names them; it never creates one or checks that it\n" +
+	"exists. Name each category by its slug, the last part of its address, such as\n" +
+	"\"ideas\" in .../discussions/categories/ideas, and say when it applies so that\n" +
+	"an agent can choose among them."
+
+// askDiscussionCategories asks for one or more Discussion categories of a
+// GitHub Discussions suggestions backlog (E7).
+func (g guide) askDiscussionCategories() ([]namedCondition, error) {
+	if err := g.p.Tell("\n" + discussionCategoriesIntro + "\n"); err != nil {
+		return nil, err
+	}
+	var list []namedCondition
+	for {
+		slug, err := g.text("Category slug (for example: engineering-suggestions): ", "", func(v string) error {
+			if err := checkSingleLine(v); err != nil {
+				return err
+			}
+			v = strings.TrimSpace(v)
+			if strings.IndexFunc(v, unicode.IsSpace) >= 0 || strings.Contains(v, "|") {
+				return errors.New("a slug is a single word without spaces or |")
+			}
+			for _, c := range list {
+				if c.Name == v {
+					return fmt.Errorf("%q is already listed", v)
+				}
+			}
+			return checkNotPlaceholder(v)
+		})
+		if err != nil {
+			return nil, err
+		}
+		when, err := g.text("When does it apply? (for example: a non-blocking engineering improvement noticed in review): ", "",
+			func(v string) error {
+				if strings.Contains(v, "|") {
+					return errors.New("the description cannot contain |")
+				}
+				return nil
+			})
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, namedCondition{Name: strings.TrimSpace(slug), AppliesWhen: strings.TrimSpace(when)})
+		if len(list) == maxDiscussionCategories {
+			return list, nil
+		}
+		more, err := g.yesNo("Add another Discussion category?", false)
+		if err != nil {
+			return nil, err
+		}
+		if !more {
+			return list, nil
+		}
+	}
 }
 
 // askAuthorities asks for each responsibility cfg does not already hold.
@@ -958,10 +1024,17 @@ func describeConfiguration(cfg projectConfig) []summaryLine {
 	switch {
 	case pc.SuggestionsBacklog == nil:
 		add("project.suggestions_backlog", def(fmt.Sprintf("the issue named %q", defaultSuggestionsIssue)))
-	case *pc.SuggestionsBacklog == backlogNone:
+	case pc.SuggestionsBacklog.Discussions != nil:
+		add("project.suggestions_backlog", "GitHub Discussions: "+strings.Join(namedConditionNames(pc.SuggestionsBacklog.Discussions.Categories), ", "))
+	case pc.SuggestionsBacklog.Ref == backlogNone:
 		add("project.suggestions_backlog", "kept in the review record that raised them")
 	default:
-		add("project.suggestions_backlog", "issue "+*pc.SuggestionsBacklog)
+		add("project.suggestions_backlog", "issue "+pc.SuggestionsBacklog.Ref)
+	}
+	if b := pc.SuggestionsBacklog; b != nil && b.Discussions != nil && b.Discussions.Categories != nil && len(*b.Discussions.Categories) > 0 {
+		addOpt("suggestions-category", names(*b.Discussions.Categories))
+	} else {
+		addOpt("suggestions-category", def("none"))
 	}
 	for _, c := range []struct {
 		field string
