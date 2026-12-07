@@ -362,7 +362,7 @@ Every authored issue's body ends with one fenced YAML block. The block's `checka
 ```yaml
 garage_authoring: 1
 checkable:
-  source_evidence:             # required: durable GitHub issue, pull request, or comment URLs
+  source_evidence:             # required: durable GitHub issue, pull request, discussion, or comment URLs
     - "<URL>"
   decision: "<URL of the durable decision, when decision_status is decided>"
 asserted:

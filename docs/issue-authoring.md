@@ -15,7 +15,7 @@ By default, an issue is authored by the role that produced its evidence, from th
 | [independent-implementation-review](../skills/independent-implementation-review/SKILL.md) | `reviewer`, Agent #2 | verified defects outside the current change, and out-of-scope findings dispositioned as follow-up |
 | [issue-authoring-workflow](../skills/issue-authoring-workflow/SKILL.md) | `planner`, none | consolidated issues across several records, new proposals shaped from a durable decision, and promoted suggestions |
 
-An unmet acceptance criterion, or a defect, in the current change stays a review blocker. A non-blocking improvement goes to the suggestions backlog (E7), unless the Workflow Owner promotes it.
+An unmet acceptance criterion, or a defect, in the current change stays a review blocker. A non-blocking improvement goes to the suggestions backlog (E7), unless the Workflow Owner promotes it. A promoted suggestion's entry may be a comment on the backlog issue, the follow-up section of a review record, or, when E7 names GitHub Discussions, a discussion, discussion comment, or reply. The new issue links that entry, and a comment on the entry links the new issue ([#289 decision](https://github.com/bdonaldharris/builder-garage/issues/289#issuecomment-7475437185) D3 and D4).
 
 ## The contract
 
@@ -52,7 +52,7 @@ asserted:
 
 | Element | Classification | Notes |
 | --- | --- | --- |
-| `source_evidence` | **Checkable** | Required. Each entry is a durable GitHub issue, pull-request, or comment URL, and its existence can be confirmed. |
+| `source_evidence` | **Checkable** | Required. Each entry is a durable GitHub issue, pull-request, discussion, or comment URL, and its existence can be confirmed. A discussion, discussion-comment, or reply URL shows where a promoted suggestion came from; it never replaces the workflow evidence on the governing issue or pull request. |
 | `decision` | **Checkable** | Present when `decision_status` is `decided`. A durable URL. |
 | The issue's GitHub author and time | **Checkable** from GitHub | The author is an account. Agent-authored issues are posted under the Builder's account, so the author does not identify the role. |
 | `technician`, `position` | **Asserted** | Self-declared; nothing certifies them. |

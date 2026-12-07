@@ -470,7 +470,7 @@ Application implementation review asks:
 
 `Yes -> No -> Yes` means approval. For an integration PR, it means merge once required CI and human approval are satisfied.
 
-Non-blocking review observations belong in the application repository's persistent `Application Improvement Suggestions` backlog rather than automatically becoming standalone issues.
+Non-blocking review observations belong in the application repository's suggestions backlog rather than automatically becoming standalone issues. By default the backlog is the persistent `Application Improvement Suggestions` issue; a project may name another issue, GitHub Discussions categories, or none ([E7](docs/extension-points.md#e7-improvement-suggestions-backlog)). Whatever the backlog, a suggestion's disposition beyond *Recorded* is the Workflow Owner's decision.
 
 Application engineering should follow the relevant skill and durable GitHub workflow-state record rather than relying on conversational memory or ad hoc prompt reconstruction.
 
