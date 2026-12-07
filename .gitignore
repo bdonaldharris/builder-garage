@@ -5,3 +5,8 @@
 
 # macOS Finder metadata
 .DS_Store
+
+# Node (local tooling, not part of this Go project)
+/node_modules/
+/package.json
+/package-lock.json

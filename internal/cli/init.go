@@ -99,6 +99,7 @@ type initFlags struct {
 	DiscoveryTriggers            []string
 	ReleaseConditions            []string
 	SuggestionsBacklog           string
+	SuggestionsCategories        []string
 	WorkflowOwner                string
 	ChangeAcceptor               string
 	ProductIntentAcceptor        string
@@ -241,7 +242,8 @@ Value formats:
 	f.StringVar(&flags.Discovery, "discovery", "", "discovery applicability: "+strings.Join(discoveryModes, " or ")+" (E5; required)")
 	f.StringArrayVar(&flags.DiscoveryTriggers, "discovery-trigger", nil, "a discovery trigger, NAME|WHEN (E5; repeatable)")
 	f.StringArrayVar(&flags.ReleaseConditions, "release-condition", nil, "a release or evidence condition, NAME|WHEN|EVIDENCE (E6; repeatable)")
-	f.StringVar(&flags.SuggestionsBacklog, "suggestions-backlog", "", "improvement-suggestions issue, such as #24, or none (E7)")
+	f.StringVar(&flags.SuggestionsBacklog, "suggestions-backlog", "", "improvement-suggestions issue, such as #24, none, or "+backlogDiscussions+" (E7)")
+	f.StringArrayVar(&flags.SuggestionsCategories, "suggestions-category", nil, "an existing Discussion category, NAME|WHEN where NAME is its slug, with --suggestions-backlog "+backlogDiscussions+" (E7; repeatable)")
 	f.StringVar(&flags.WorkflowOwner, "workflow-owner", "", "the Workflow Owner, ROLE[:MEMBERS] (E8; required)")
 	f.StringVar(&flags.ChangeAcceptor, "change-acceptor", "", "who accepts a change, ROLE[:MEMBERS] (E8; required)")
 	f.StringVar(&flags.ProductIntentAcceptor, "product-intent-acceptor", "", "who accepts product intent, ROLE[:MEMBERS] (E8; required)")
@@ -376,8 +378,27 @@ func configFromFlags(f initFlags, changed func(string) bool) (projectConfig, err
 		}
 		pc.ReleaseConditions = &list
 	}
+	if changed("suggestions-category") && f.SuggestionsBacklog != backlogDiscussions {
+		fail("--suggestions-category applies only with --suggestions-backlog %s", backlogDiscussions)
+	}
 	if changed("suggestions-backlog") {
-		pc.SuggestionsBacklog = &f.SuggestionsBacklog
+		b := suggestionsBacklog{Ref: f.SuggestionsBacklog}
+		if f.SuggestionsBacklog == backlogDiscussions {
+			d := discussionsBacklog{Destination: backlogDiscussions}
+			if changed("suggestions-category") {
+				list := make([]namedCondition, 0, len(f.SuggestionsCategories))
+				for _, v := range f.SuggestionsCategories {
+					c, err := parseNamedCondition(v)
+					if err != nil {
+						fail("--suggestions-category %q: %v", v, err)
+					}
+					list = append(list, c)
+				}
+				d.Categories = &list
+			}
+			b = suggestionsBacklog{Discussions: &d}
+		}
+		pc.SuggestionsBacklog = &b
 	}
 	authorityFlags := []struct {
 		name  string

@@ -629,3 +629,134 @@ func TestConfigSetsAndUnsetsTheReleaseBranch(t *testing.T) {
 		t.Errorf("release branch = %q after unset, want omitted", *b)
 	}
 }
+
+func TestConfigSetsADiscussionsSuggestionsBacklog(t *testing.T) {
+	_, path := writeConfig(t, validConfigYAML+"  # Where suggestions go.\n  suggestions_backlog: \"#24\"\n")
+
+	// Discussions is chosen together with its categories.
+	if _, _, err := runCLI(t, "dev", "config", "set", "suggestions-backlog", "discussions",
+		"--suggestions-category", "engineering-suggestions|a non-blocking improvement noticed in review",
+		"--suggestions-category", "q-a|a question about intended behavior", "--yes"); err != nil {
+		t.Fatalf("set suggestions-backlog discussions: %v", err)
+	}
+	cfg := assertValidFile(t, path)
+	b := cfg.Project.SuggestionsBacklog
+	if b == nil || b.Discussions == nil || b.Discussions.Destination != backlogDiscussions ||
+		strings.Join(namedConditionNames(b.Discussions.Categories), ",") != "engineering-suggestions,q-a" {
+		t.Fatalf("suggestions backlog = %+v", b)
+	}
+	if got := readFile(t, path); !strings.Contains(got, "# Where suggestions go.\n  suggestions_backlog:\n    destination: discussions\n") {
+		t.Errorf("the key's comment or the mapping form is missing:\n%s", got)
+	}
+	for setting, want := range map[string]string{
+		"suggestions-backlog":  "discussions\n",
+		"suggestions-category": "engineering-suggestions|a non-blocking improvement noticed in review\nq-a|a question about intended behavior\n",
+	} {
+		if stdout, _, err := runCLI(t, "dev", "config", "get", setting); err != nil || stdout != want {
+			t.Errorf("get %s = %q, %v; want %q", setting, stdout, err, want)
+		}
+	}
+	if stdout, _, err := runCLI(t, "dev", "config", "validate"); err != nil ||
+		!strings.Contains(stdout, "GitHub Discussions: engineering-suggestions, q-a") {
+		t.Errorf("validate summary = %q, %v", stdout, err)
+	}
+
+	// Categories are added and removed one at a time.
+	if _, _, err := runCLI(t, "dev", "config", "add", "suggestions-category", "design-ideas|a product or design idea", "--yes"); err != nil {
+		t.Fatalf("add suggestions-category: %v", err)
+	}
+	if _, _, err := runCLI(t, "dev", "config", "remove", "suggestions-category", "q-a", "--yes"); err != nil {
+		t.Fatalf("remove suggestions-category: %v", err)
+	}
+	cfg = assertValidFile(t, path)
+	if got := strings.Join(namedConditionNames(cfg.Project.SuggestionsBacklog.Discussions.Categories), ","); got != "engineering-suggestions,design-ideas" {
+		t.Errorf("categories = %s", got)
+	}
+
+	// An unrelated change leaves the suggestions backlog's text as it was.
+	before := readFile(t, path)
+	if _, _, err := runCLI(t, "dev", "config", "set", "integration-branch", "main", "--yes"); err != nil {
+		t.Fatalf("set integration-branch: %v", err)
+	}
+	if after := readFile(t, path); !strings.Contains(after, before[strings.Index(before, "  # Where suggestions go."):]) {
+		t.Errorf("an unrelated change rewrote the suggestions backlog:\n%s", after)
+	}
+
+	// Choosing an issue again removes the categories, and says so.
+	stdout, _, err := runCLI(t, "dev", "config", "set", "suggestions-backlog", "#24", "--yes")
+	if err != nil {
+		t.Fatalf("set suggestions-backlog #24: %v", err)
+	}
+	if !strings.Contains(stdout, "suggestions-category: remove engineering-suggestions|a non-blocking improvement noticed in review") {
+		t.Errorf("the removed categories are not shown:\n%s", stdout)
+	}
+	cfg = assertValidFile(t, path)
+	if b := cfg.Project.SuggestionsBacklog; b == nil || b.Discussions != nil || b.Ref != "#24" {
+		t.Errorf("suggestions backlog = %+v, want #24", b)
+	}
+	if got := readFile(t, path); !strings.Contains(got, "  # Where suggestions go.\n  suggestions_backlog: ") {
+		t.Errorf("the key's comment was lost:\n%s", got)
+	}
+
+	// Unsetting the Discussions destination removes the key and its
+	// categories, so the default applies.
+	if _, _, err := runCLI(t, "dev", "config", "set", "suggestions-backlog", "discussions",
+		"--suggestions-category", "q-a|a question about intended behavior", "--yes"); err != nil {
+		t.Fatalf("set suggestions-backlog discussions again: %v", err)
+	}
+	if _, _, err := runCLI(t, "dev", "config", "unset", "suggestions-backlog", "--yes"); err != nil {
+		t.Fatalf("unset suggestions-backlog: %v", err)
+	}
+	cfg = assertValidFile(t, path)
+	if b := cfg.Project.SuggestionsBacklog; b != nil {
+		t.Errorf("suggestions backlog = %+v, want omitted", b)
+	}
+	if got := readFile(t, path); strings.Contains(got, "suggestions_backlog") || strings.Contains(got, "q-a") {
+		t.Errorf("the unset suggestions backlog is still written:\n%s", got)
+	}
+}
+
+func TestConfigRefusesAnInvalidDiscussionsSuggestionsBacklog(t *testing.T) {
+	discussions := validConfigYAML + "  suggestions_backlog:\n    destination: discussions\n    categories:\n      - {name: ideas, applies_when: an idea}\n"
+	cases := []struct {
+		name   string
+		config string
+		args   []string
+		want   string
+	}{
+		{"discussions without a category", validConfigYAML,
+			[]string{"set", "suggestions-backlog", "discussions"},
+			"suggestions-backlog \"discussions\" needs at least one suggestions-category"},
+		{"a category without discussions", validConfigYAML + "  suggestions_backlog: \"#24\"\n",
+			[]string{"add", "suggestions-category", "ideas|an idea"},
+			"suggestions-category applies only when suggestions-backlog is discussions"},
+		{"a category with an issue", validConfigYAML,
+			[]string{"set", "suggestions-backlog", "#24", "--suggestions-category", "ideas|an idea"},
+			"suggestions-category applies only when suggestions-backlog is discussions"},
+		{"a slug with spaces", validConfigYAML,
+			[]string{"set", "suggestions-backlog", "discussions", "--suggestions-category", "Show and tell|a demo"},
+			"must be the category's slug"},
+		{"removing the last category", discussions,
+			[]string{"remove", "suggestions-category", "ideas"},
+			"needs at least one suggestions-category"},
+		{"a duplicate category", discussions,
+			[]string{"add", "suggestions-category", "ideas|another idea"},
+			"already configured"},
+		{"a category with another setting", validConfigYAML,
+			[]string{"set", "integration-branch", "main", "--suggestions-category", "ideas|an idea"},
+			"is set together with suggestions-backlog"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, path := writeConfig(t, c.config)
+			_, _, err := runCLI(t, "dev", append(append([]string{"config"}, c.args...), "--yes")...)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, c.want)
+			}
+			assertNoSchemaTerms(t, "the refusal", err.Error())
+			if got := readFile(t, path); got != c.config {
+				t.Errorf("a refused change was written:\n%s", got)
+			}
+		})
+	}
+}

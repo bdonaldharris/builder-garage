@@ -26,7 +26,7 @@ Each key carries one extension point. The registry defines its allowed values, d
 | `small_corrections` | [E4](extension-points.md#e4-small-correction-entry-path) | `{enabled, without_issue}` | Disabled |
 | `discovery` | [E5](extension-points.md#e5-discovery-applicability) | `{mode}`, where `mode` is `implementer-judgment` or `triggers`; with `triggers`, also a non-empty `triggers` list of `{name, applies_when}` | **Required.** There is no default. |
 | `release_conditions` | [E6](extension-points.md#e6-release-and-evidence-conditions) | A list of `{name, applies_when, required_evidence}` | None |
-| `suggestions_backlog` | [E7](extension-points.md#e7-improvement-suggestions-backlog) | An issue reference such as `"#24"`, or `none` | The repository's `Application Improvement Suggestions` issue |
+| `suggestions_backlog` | [E7](extension-points.md#e7-improvement-suggestions-backlog) | An issue reference such as `"#24"`, `none`, or `{destination, categories}`, where `destination` is `discussions` and `categories` is a non-empty list of `{name, applies_when}`, each `name` an existing Discussion category's slug. See [GitHub Discussions as the suggestions backlog](#github-discussions-as-the-suggestions-backlog). | The repository's `Application Improvement Suggestions` issue |
 | `authorities` | [E8](extension-points.md#e8-human-authorities) | `workflow_owner`, `change_acceptor`, `product_intent_acceptor`, and `small_correction_classifier`, each `{role, members}`; `members` is optional | **`workflow_owner`, `change_acceptor`, and `product_intent_acceptor` are required.** `small_correction_classifier` is required when, and allowed only when, small corrections are enabled. |
 | `user_facing_inspection` | [E9](extension-points.md#e9-user-facing-inspection-trigger) | `{additional_conditions}`: a list of project conditions added to the canonical trigger | The canonical trigger alone |
 | `guidance` | [E10](extension-points.md#e10-manuals) | `{manuals}`: a list of `{name, version}`. A `conditional` list is refused: conditional stack or provider guidance is not configurable ([#56 decision](https://github.com/bdonaldharris/builder-garage/issues/56#issuecomment-6859392233)) | No manual; conditional guidance applies only under its own condition |
@@ -71,8 +71,8 @@ Builder Garage's CI runs it against Builder Garage's own configuration on every 
 | --- | --- |
 | The schema: known keys only, correct types, one YAML document, a supported schema version | Whether a configured authority is human. That is a governance responsibility and a durable maintainer assertion. |
 | That every required value is present | Agent sessions, or whether agents worked independently |
-| Each value's form: branch-name rules, non-empty and unique names, a reviewer name that is not a placeholder (guided setup applies the same rule), issue-reference form, the discovery mode and its triggers, the E4/E8 classifier dependency | Any workflow state. Validation never authorizes work or advances a workflow. |
-| That each adopted manual is one this `garage` binary carries ([#60 decision](https://github.com/bdonaldharris/builder-garage/issues/60#issuecomment-6860594142)). A known manual at another version is valid; the output reports the version the binary delivers. | Whether a configured branch or issue exists |
+| Each value's form: branch-name rules, non-empty and unique names, a reviewer name that is not a placeholder (guided setup applies the same rule), issue-reference form, the suggestions-backlog Discussions form and its category slugs, the discovery mode and its triggers, the E4/E8 classifier dependency | Any workflow state. Validation never authorizes work or advances a workflow. |
+| That each adopted manual is one this `garage` binary carries ([#60 decision](https://github.com/bdonaldharris/builder-garage/issues/60#issuecomment-6860594142)). A known manual at another version is valid; the output reports the version the binary delivers. | Whether a configured branch, issue, or Discussion category exists, or whether Discussions is enabled |
 | Tooling values, as described in [Tooling configuration](tooling-configuration.md) | |
 
 ## Reading and changing settings: `garage config`
@@ -94,9 +94,10 @@ Six commands read and change one setting at a time ([#64 decision](https://githu
   - `set automated-reviewer NAME --automated-reviewer-request TEXT`
   - `set small-corrections enabled --small-correction-classifier ROLE [--small-corrections-without-issue]`
   - `set discovery triggers --discovery-trigger "NAME|WHEN" ...`, where the triggers given replace the configured ones
+  - `set suggestions-backlog discussions --suggestions-category "NAME|WHEN" ...`, where NAME is a Discussion category's slug and the categories given replace the configured ones
   - `unset small-corrections small-correction-classifier`, which removes several settings together
 
-  Setting `discovery` to `implementer-judgment` removes the discovery triggers, and disabling small corrections removes `small-corrections-without-issue`, because each applies only to the other choice. The change shown before writing lists what is removed. Any other change that would leave the configuration invalid is refused, with the reason; it is never repaired silently.
+  Setting `discovery` to `implementer-judgment` removes the discovery triggers, setting `suggestions-backlog` to an issue or `none` removes the Discussion categories, and disabling small corrections removes `small-corrections-without-issue`, because each applies only to the other choice. The change shown before writing lists what is removed. Any other change that would leave the configuration invalid is refused, with the reason; it is never repaired silently.
 - **Required settings.** `discovery`, `workflow-owner`, `change-acceptor`, and `product-intent-acceptor` cannot be unset; set a new value instead.
 - **One write pipeline.** Every change follows `init`'s path:
   1. take a snapshot of the file and decode it strictly;
@@ -111,6 +112,27 @@ Six commands read and change one setting at a time ([#64 decision](https://githu
 - **Comments.** Comments on untouched settings are kept, and a changed value keeps its key's comments. A removed setting or list item loses its own comments; the command lists them before writing.
 - **Invalid files.** Every change refuses an invalid configuration, with one exception. `unset conditional-guidance` alone removes the retired `guidance.conditional` setting, but only when the result validates. It is not a way to change an otherwise invalid file.
 - **Authority.** The commands change only `.garage/config.yaml`. They never commit, push, or open pull requests, and they authorize nothing. A configured value still changes through the project's normal review process.
+
+## GitHub Discussions as the suggestions backlog
+
+A project may keep its improvement suggestions (E7) in GitHub Discussions instead of one issue ([#291](https://github.com/bdonaldharris/builder-garage/issues/291), [#289 decision](https://github.com/bdonaldharris/builder-garage/issues/289#issuecomment-7475437185) D1 and D6):
+
+```yaml
+project:
+  suggestions_backlog:
+    destination: discussions
+    categories:
+      - name: ideas
+        applies_when: A suggestion to improve the product's behavior
+      - name: tooling
+        applies_when: A suggestion about build, test, or workflow tooling
+```
+
+- **Categories.** Each `name` is the slug of a Discussion category that already exists in the repository, as it appears in the category's URL. A person creates categories in the repository's settings: GitHub's API cannot create them, and Garage never does. `applies_when` says when a suggestion belongs in that category.
+- **Validation is offline.** `garage config validate` checks the form: the destination, at least one and at most 25 categories, unique single-word slugs, and a non-empty `applies_when` for each. It does not check that Discussions is enabled in the repository or that a named category exists.
+- **Minimum `garage` version.** The Discussions form needs the first `garage` release after v0.7.0. Decoding is strict, so v0.7.0 and earlier refuse a configuration that uses it: `garage config validate` fails with `cannot unmarshal !!map into string` at the line of `suggestions_backlog`, and every skill stops. The schema version stays 2: `"#N"`, `none`, and an omitted key keep their meaning, and every configuration that was valid before remains valid.
+- **Transition.** Update `garage` first, then switch an existing configuration with `garage config set suggestions-backlog discussions --suggestions-category "NAME|WHEN" ...`, with `garage web`, or by editing the file. Switching back is `garage config set suggestions-backlog "#N"` or `none`. Switching moves no existing suggestion: content already in the backlog issue stays there.
+- **How agents use it.** The canonical skills route each non-blocking observation to a discussion in the best-fitting configured category, after checking for duplicates, and link it from the review record. If the destination is unavailable, they report it and keep the observation in the review record. Agents record suggestions; their dispositions beyond *Recorded* are the Workflow Owner's decision. The GitHub calls are in [GitHub Discussions operations](../skills/application-implementation-workflow/references/github-discussions.md) ([#292](https://github.com/bdonaldharris/builder-garage/issues/292)).
 
 ## Absent and invalid configuration
 

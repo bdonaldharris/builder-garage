@@ -335,6 +335,8 @@ var problemRewrites = []struct{ from, to string }{
 	{"discovery-trigger apply only when mode is", "discovery-trigger applies only when discovery is"},
 	{"discovery-trigger must list at least one trigger when mode is \"triggers\"",
 		"discovery \"triggers\" needs at least one discovery-trigger"},
+	{"suggestions-category must list at least one Discussion category that exists in the repository",
+		"suggestions-backlog \"discussions\" needs at least one suggestions-category, an existing Discussion category"},
 	{"is required when small_corrections is present", "is required when small-corrections-without-issue is set"},
 	{"applies only when small corrections are enabled", "applies only when small-corrections is enabled"},
 	{"is required when small corrections are enabled", "is required when small-corrections is enabled"},
