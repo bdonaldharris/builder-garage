@@ -217,6 +217,12 @@ type skillCollision struct {
 	Skill string
 	Path  string
 	Owner string
+	// Benign is set when the collision is a Garage-managed peer-harness copy
+	// that is identical to what this target would install (Current). Such a
+	// copy is coexistence, not a blocking collision: multiple harnesses are
+	// meant to share one environment. A managed copy that is modified or at a
+	// different revision, and any copy Garage does not manage, is not benign.
+	Benign bool
 }
 
 func (c skillCollision) describe(harness string) string {
@@ -885,14 +891,30 @@ func inspectTarget(ctx context.Context, env skillsEnv, sc skillsContext, target 
 		return report, err
 	}
 	for i := range scan.Collisions {
-		for _, h := range []string{"claude-code", "codex"} {
+		for _, h := range supportedHarnesses {
+			if h == target.Config.Harness {
+				continue
+			}
 			root, err := resolveSkillRoot(supportedSkillTargets[h], env.Getenv, sc.Home)
 			if err != nil || filepath.Clean(scan.Collisions[i].Path) != filepath.Join(filepath.Clean(root), scan.Collisions[i].Skill) {
 				continue
 			}
-			if owner := sc.Manifest.target(root); owner != nil && owner.skill(scan.Collisions[i].Skill) != nil {
-				scan.Collisions[i].Owner = map[string]string{"claude-code": "Claude Code", "codex": "Codex"}[h]
+			managed := sc.Manifest.target(root).skill(scan.Collisions[i].Skill)
+			if managed == nil {
+				continue
 			}
+			scan.Collisions[i].Owner = harnessNames[h]
+			// A managed peer copy that is identical to what this target would
+			// install (Current) is coexistence, not a blocking collision. A
+			// modified copy, or one at a different revision (Stale), diverges
+			// from what would be installed and stays a collision, so it is
+			// still surfaced; Garage ownership alone never exempts it.
+			inspection, err := inspectSkill(root, scan.Collisions[i].Skill, managed, revision)
+			if err != nil {
+				return report, err
+			}
+			scan.Collisions[i].Benign = inspection.State == stateCurrent
+			break
 		}
 	}
 	report.Collisions = scan.Collisions
@@ -922,7 +944,7 @@ func verifySkills(ctx context.Context, env skillsEnv, selected []string, w io.Wr
 	if verification.Problems > 0 {
 		return fmt.Errorf("%w: %d problem(s) found", errSkillsNotCurrent, verification.Problems)
 	}
-	fmt.Fprintln(w, "\nAll managed skills and adopted manuals are Current, with no detected collisions in the inspected scope.")
+	fmt.Fprintln(w, "\nAll managed skills and adopted manuals are Current, with no blocking collisions in the inspected scope.")
 	return nil
 }
 
@@ -963,7 +985,7 @@ func inspectSkills(ctx context.Context, env skillsEnv, cfg projectConfig, select
 				result.Problems++
 			}
 		}
-		result.Problems += len(report.Extras) + len(report.Collisions) + incompleteCoverageCount(report.Coverage)
+		result.Problems += len(report.Extras) + blockingCollisionCount(report.Collisions) + incompleteCoverageCount(report.Coverage)
 	}
 	return result, nil
 }
@@ -999,6 +1021,11 @@ func writeTargetReport(w io.Writer, r targetReport, current manifestRepository) 
 		fmt.Fprintf(w, "  %-40s Extra (managed by Garage, but no longer a canonical skill)\n", e.Name)
 	}
 	for _, c := range r.Collisions {
+		if c.Benign {
+			fmt.Fprintf(w, "  coexisting: %s also exists at %s, an existing Garage installation for %s, identical to the managed copy\n",
+				c.Skill, c.Path, c.Owner)
+			continue
+		}
 		fmt.Fprintf(w, "  collision: %s\n", c.describe(r.Target.Config.Harness))
 	}
 	for _, c := range r.Coverage {
@@ -1010,6 +1037,18 @@ func incompleteCoverageCount(coverage []string) int {
 	count := 0
 	for _, c := range coverage {
 		if strings.HasPrefix(c, "incomplete collision coverage:") {
+			count++
+		}
+	}
+	return count
+}
+
+// blockingCollisionCount counts the collisions that refuse an install. A
+// benign managed-peer collision is coexistence, not a problem.
+func blockingCollisionCount(collisions []skillCollision) int {
+	count := 0
+	for _, c := range collisions {
+		if !c.Benign {
 			count++
 		}
 	}
@@ -1124,6 +1163,9 @@ func installSkills(ctx context.Context, env skillsEnv, opts installOptions, w io
 			return err
 		}
 		for _, c := range report.Collisions {
+			if c.Benign {
+				continue
+			}
 			refusals = append(refusals, fmt.Sprintf("%s: %s. Resolve it by hand; there is no override.",
 				target.Config.Harness, c.describe(target.Config.Harness)))
 		}
