@@ -15,7 +15,15 @@ project:
     without_issue: true
   discovery:
     mode: implementer-judgment
-  suggestions_backlog: '#24'
+  suggestions_backlog:
+    destination: discussions
+    categories:
+      - name: suggestions
+        applies_when: Non-blocking improvement observations, usability concerns, enhancement ideas, and opportunities identified during engineering workflows, independent review, or dogfooding.
+      - name: explorations
+        applies_when: Research observations, emerging engineering practices, architectural considerations, experimental concepts, and potential discovery candidates.
+      - name: bugs
+        applies_when: Non-blocking suspected defects, unexpected behavior, inconsistencies, or possible regressions requiring separate consideration or investigation.
   authorities:
     workflow_owner:
       role: lead maintainer
