@@ -53,7 +53,7 @@ Issues, open and closed:
 gh search issues --repo OWNER/REPO "KEY TERMS"
 ```
 
-GitHub returns only results that contain every term, so a long query misses matches. Search with one or two core terms at a time, and repeat with variants: other word forms, synonyms, and the name of the affected endpoint, command, or file. Open each candidate to judge whether it covers the same observation; a title alone can mislead.
+Results come from every category in the repository; each discussion's `category { slug }` shows which. GitHub returns only results that contain every term, so a long query misses matches. Search with one or two core terms at a time, and repeat with variants: other word forms, synonyms, and the name of the affected endpoint, command, or file. Open each candidate to judge whether it covers the same observation; a title alone can mislead.
 
 ## Create a discussion
 
@@ -99,12 +99,12 @@ gh api graphql -f id=NODE_ID -f query='
 query($id: ID!) {
   node(id: $id) {
     ... on Discussion { url title body category { slug } }
-    ... on DiscussionComment { url body discussion { url } }
+    ... on DiscussionComment { url body discussion { url category { slug } } }
   }
 }'
 ```
 
-Use the `id` that the create or comment call returned. The entry is verified when the call succeeds and returns the URL, the category, and the body that were written.
+Use the `id` that the create or comment call returned. The entry is verified when the call succeeds and returns the URL, the category, and the body that were written. A comment's category is its discussion's.
 
 ## Resolve a discussion, comment, or reply URL
 

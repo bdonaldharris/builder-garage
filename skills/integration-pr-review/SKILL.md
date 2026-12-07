@@ -527,11 +527,11 @@ Route each non-blocking observation before posting the record that raises it, so
 1. **Check availability, read-only.** Confirm that Discussions is enabled in the repository, and that the configured categories exist.
 2. **Choose a category.** Choose the configured category whose `applies_when` best fits the observation. Never use a category that is not configured.
 3. **Search.** Search the repository's discussions and issues, open and closed, for the same observation or a related topic:
-   - an open, unlocked discussion covers it or a related topic: add a comment to that discussion instead of creating one;
+   - an open, unlocked discussion in a configured category covers it or a related topic: add a comment to that discussion instead of creating one;
    - an issue already covers it: create nothing, and name the issue in the record's follow-up section;
-   - otherwise, or when the related discussion is closed or locked: create one discussion for this observation, in the chosen category, linking any related discussion.
+   - otherwise, or when the related discussion is closed, locked, or in a category that is not configured: create one discussion for this observation, in the chosen category, linking any related discussion.
 4. **Write the entry.** A discussion holds one observation, titled with its short description. The entry holds the same contents as an entry in a backlog issue, and ends with `Disposition: Recorded`.
-5. **Read it back.** Read the discussion or comment back, and confirm its URL, its category, and its contents.
+5. **Read it back.** Read the discussion or comment back, and confirm its URL, its contents, and its category: for a comment, the category of its discussion. The category must be a configured one.
 6. **Link it.** The record that raises the observation links each verified entry in its follow-up section. That record, on the governing issue or pull request, stays the authoritative workflow record (F8). An entry is not workflow evidence.
 
 Never create a category, change a repository setting, rewrite or delete an entry, or decide a disposition other than *Recorded* ([Suggestion dispositions](#suggestion-dispositions-e7)).
