@@ -172,22 +172,24 @@ var discoveryModes = []string{discoveryJudgment, discoveryTriggers}
 // supportedSkillTargets are the harness targets Garage may manage, with the
 // path rule confirmed for each (#37 decision). Only user scope is supported.
 var supportedSkillTargets = map[string]skillPathRule{
-	"claude-code": {Override: "$CLAUDE_CONFIG_DIR/skills", Default: "~/.claude/skills"},
-	"codex":       {Override: "$CODEX_HOME/skills", Default: "~/.codex/skills"},
-	"copilot-cli": {Override: "$COPILOT_HOME/skills", Default: "~/.copilot/skills"},
-	"cursor":      {Default: "~/.cursor/skills"},
+	"claude-code":  {Override: "$CLAUDE_CONFIG_DIR/skills", Default: "~/.claude/skills"},
+	"codex":        {Override: "$CODEX_HOME/skills", Default: "~/.codex/skills"},
+	"copilot-cli":  {Override: "$COPILOT_HOME/skills", Default: "~/.copilot/skills"},
+	"cursor":       {Default: "~/.cursor/skills"},
+	"warp-desktop": {Default: "~/.warp/skills"},
 }
 
-var supportedHarnesses = []string{"claude-code", "codex", "copilot-cli", "cursor"}
+var supportedHarnesses = []string{"claude-code", "codex", "copilot-cli", "cursor", "warp-desktop"}
 
 // confirmedSkillTargets are the harness versions whose skill paths the #37
 // load test confirmed, and the date it did. Guided setup declares a chosen
 // target with these values, so an adopter never types a version.
 var confirmedSkillTargets = map[string]struct{ Version, On string }{
-	"claude-code": {"2.1.277", "2026-11-12"},
-	"codex":       {"0.137.0", "2026-11-12"},
-	"copilot-cli": {"1.0.93-1", "2026-11-12"},
-	"cursor":      {"2026.11.19-f005e9d", "2026-11-20"},
+	"claude-code":  {"2.1.277", "2026-11-12"},
+	"codex":        {"0.137.0", "2026-11-12"},
+	"copilot-cli":  {"1.0.93-1", "2026-11-12"},
+	"cursor":       {"2026.11.19-f005e9d", "2026-11-20"},
+	"warp-desktop": {"unverified", "2026-12-05"},
 }
 
 // errNoConfig reports that the project has no configuration file.
@@ -514,9 +516,28 @@ func checkStacks(p *configProblems, stacks []stackConfig) {
 	}
 }
 
+// checkAuthority validates an authority's role and members: single lines,
+// unique members, and real values rather than placeholders. Guided setup
+// already refuses placeholder answers, through the same checkNotPlaceholder
+// rule, so every path that sets or reads an authority agrees.
 func checkAuthority(p *configProblems, field string, a authority) {
 	checkLine(p, field+".role", a.Role)
+	checkPlaceholder(p, field+".role", a.Role)
 	checkUniqueLines(p, field+".members", a.Members)
+	for i, m := range a.Members {
+		checkPlaceholder(p, field+".members["+strconv.Itoa(i)+"]", m)
+	}
+}
+
+// checkPlaceholder reports a non-empty single-line value that is a placeholder.
+// Empty and multi-line values are reported by checkLine.
+func checkPlaceholder(p *configProblems, field, value string) {
+	if strings.TrimSpace(value) == "" || strings.ContainsAny(value, "\r\n") {
+		return
+	}
+	if err := checkNotPlaceholder(value); err != nil {
+		*p = append(*p, fmt.Sprintf("%s: %v", field, err))
+	}
 }
 
 func checkUniqueLines(p *configProblems, field string, values []string) {

@@ -16,6 +16,7 @@
   | `codex` | `$CODEX_HOME/skills`, or `~/.codex/skills` |
   | `copilot-cli` | `$COPILOT_HOME/skills`, or `~/.copilot/skills` |
   | `cursor` | `~/.cursor/skills` (no override) |
+  | `warp-desktop` | `~/.warp/skills` (no override) |
 
 - **What Garage writes.** Garage writes only one directory per canonical skill, `<target>/<skill>/`, and one per delivered manual, `<target>/builder-garage-manual-<name>/`. It never changes or removes anything else in a target, such as `synced/`, `.trash/`, `.system/`, or another tool's skills.
 - **Its own state.** Garage keeps its manifest and backups under the user configuration directory (`os.UserConfigDir()`), in `builder-garage/`:
@@ -63,6 +64,9 @@ It also reports:
   | `claude-code` | the project's `.claude/skills` |
   | `codex` | `~/.agents/skills`, and the project's `.agents/skills` and `.codex/skills` |
   | `copilot-cli` | `~/.agents/skills` (only when `COPILOT_HOME` is unset or `~/.copilot`), and the project's `.github/skills`, `.agents/skills`, and `.claude/skills` |
+  | `warp-desktop` | `~/.agents/skills`, the home roots of the other supported harnesses, and the project's documented harness skill roots |
+
+- **Coexisting.** Builder Garage is meant to serve several agent harnesses in one environment. Where one harness also reads another's skill root — Warp desktop and Cursor read the home roots of the other supported harnesses — a same-named skill that is a *Garage-managed copy identical to what this target would install* is coexistence, not a blocking collision: it is reported but does not refuse the install. A managed copy that is modified or at a different revision, and any copy Garage does not manage, is still a collision. So an existing Garage installation for one harness never, by itself, prevents installing another.
 
 - **Harness version.** Garage runs each harness's `--version`. A version that differs from the target's `confirmed_version`, or that cannot be determined, is reported as **Unverified**. That is a warning, separate from skill integrity: the harness's behavior is not confirmed until it is re-tested.
 
@@ -86,9 +90,19 @@ refuses and verify fails. A missing optional root is normal. A clean result
 means only no detected same-name collision in the inspected scope; it does
 not prove that Cursor has no other effective instruction.
 
-Every collision names its skill and path. A conflicting Garage installation
-for Claude Code or Codex is identified as such. Garage never removes,
-overwrites, adopts, or relocates a conflicting copy.
+### Warp desktop identity
+
+Warp desktop is supported on macOS, Windows, and Linux. Garage manages its
+user-scoped `~/.warp/skills` root and does not use the standalone Warp Agent
+CLI as a desktop identity or version proxy. Until Warp exposes a stable desktop
+metadata probe across all three platforms, install and verify report this
+target as **Unverified** with that reason.
+
+Every collision names its skill and path. A Garage installation for a peer
+harness is identified as such: when its copy is identical to what Warp would
+install it is reported as coexisting and does not block, and when it diverges
+it remains a collision. Garage never removes, overwrites, adopts, or relocates
+a conflicting copy.
 
 `verify` exits successfully only when every canonical skill and every manual the project adopts is Current at every selected target, with no Extra skill, no leftover modified manual, and no collision. It writes nothing.
 
@@ -112,7 +126,7 @@ Skill targets are per user, and shared by every project installed from. The mani
 
 It plans every selected target first. It refuses, and writes nothing, when any of these holds:
 
-- **A collision exists.** There is no override; resolve it by hand.
+- **A blocking collision exists.** There is no override; resolve it by hand. A coexisting Garage-managed peer copy identical to what the target would install does not block.
 - **A Modified or Unmanaged copy would be replaced without consent.** `--replace SKILL` consents for that skill. The existing copy is then backed up first, under `skill-backups/<UTC time>/<harness>/<skill>/`, and replaced.
 - **A copy cannot be backed up safely**, because it contains a symbolic link or another entry that is not a regular file.
 - **The build is not clean**, and `--development` is not given.
@@ -137,5 +151,5 @@ Ownership is per target directory. The last installation owns it, from whichever
 
 - Installing or verifying skills writes no GitHub state. It does not assign, invoke, wait for, or poll agents, and it does not advance workflow.
 - A Current result shows only that an installed copy matches this binary's embedded skills. It is not evidence that any workflow step happened.
-- Only user scope is supported. Project-scope installs, and harnesses other than the three confirmed ones, are not.
+- Only user scope is supported. Project-scope installs are not.
 - The harness behavior behind the paths and collisions was confirmed on macOS by #37. Behavior on Linux and Windows has not been confirmed.

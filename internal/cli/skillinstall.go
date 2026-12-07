@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -91,6 +92,9 @@ func harnessVersionFrom(output string) string {
 // probeHarnessVersion runs "<harness command> --version" and returns the
 // first version number in its output.
 func probeHarnessVersion(ctx context.Context, harness string) (string, error) {
+	if harness == "warp-desktop" {
+		return probeWarpDesktopVersion()
+	}
 	name, ok := harnessCommands[harness]
 	if !ok {
 		return "", fmt.Errorf("unknown harness %q", harness)
@@ -111,6 +115,13 @@ func probeHarnessVersion(ctx context.Context, harness string) (string, error) {
 	return version, nil
 }
 
+// The standalone Warp Agent CLI is not a desktop identity proxy. Until Warp
+// exposes a stable desktop metadata probe on every supported platform, keep
+// the result explicitly unverified rather than guessing.
+func probeWarpDesktopVersion() (string, error) {
+	return "", fmt.Errorf("Warp desktop identity is not exposed by a stable probe on %s; standalone Warp Agent CLI is not used", runtime.GOOS)
+}
+
 // harnessCheck is what Garage observed about a target's harness version.
 type harnessCheck struct {
 	Confirmed bool
@@ -122,6 +133,9 @@ func checkHarness(ctx context.Context, env skillsEnv, target skillTarget) harnes
 	observed, err := env.ProbeHarness(ctx, target.Harness)
 	switch {
 	case err != nil:
+		if target.ConfirmedVersion == "unverified" {
+			return harnessCheck{Reason: fmt.Sprintf("the installed version could not be determined (%v)", err)}
+		}
 		return harnessCheck{Reason: fmt.Sprintf("the installed version could not be determined (%v); confirmed with %s",
 			err, target.ConfirmedVersion)}
 	case observed != target.ConfirmedVersion:
@@ -183,6 +197,11 @@ func otherReadPaths(target resolvedTarget, projectDir, home string, getenv func(
 			paths = append(paths, agentsHome)
 		}
 		paths = append(paths, project(".github/skills"), project(".agents/skills"), project(".claude/skills"))
+	case "warp-desktop":
+		paths = append(paths, agentsHome,
+			filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".codex", "skills"), filepath.Join(home, ".cursor", "skills"),
+			project(".warp/skills"), project(".agents/skills"), project(".claude/skills"), project(".codex/skills"),
+			project(".cursor/skills"), project(".github/skills"), project(".copilot/skills"), project(".factory/skills"), project(".gemini/skills"))
 	}
 	var out []string
 	for _, p := range paths {
@@ -198,6 +217,12 @@ type skillCollision struct {
 	Skill string
 	Path  string
 	Owner string
+	// Benign is set when the collision is a Garage-managed peer-harness copy
+	// that is identical to what this target would install (Current). Such a
+	// copy is coexistence, not a blocking collision: multiple harnesses are
+	// meant to share one environment. A managed copy that is modified or at a
+	// different revision, and any copy Garage does not manage, is not benign.
+	Benign bool
 }
 
 func (c skillCollision) describe(harness string) string {
@@ -866,14 +891,30 @@ func inspectTarget(ctx context.Context, env skillsEnv, sc skillsContext, target 
 		return report, err
 	}
 	for i := range scan.Collisions {
-		for _, h := range []string{"claude-code", "codex"} {
+		for _, h := range supportedHarnesses {
+			if h == target.Config.Harness {
+				continue
+			}
 			root, err := resolveSkillRoot(supportedSkillTargets[h], env.Getenv, sc.Home)
 			if err != nil || filepath.Clean(scan.Collisions[i].Path) != filepath.Join(filepath.Clean(root), scan.Collisions[i].Skill) {
 				continue
 			}
-			if owner := sc.Manifest.target(root); owner != nil && owner.skill(scan.Collisions[i].Skill) != nil {
-				scan.Collisions[i].Owner = map[string]string{"claude-code": "Claude Code", "codex": "Codex"}[h]
+			managed := sc.Manifest.target(root).skill(scan.Collisions[i].Skill)
+			if managed == nil {
+				continue
 			}
+			scan.Collisions[i].Owner = harnessNames[h]
+			// A managed peer copy that is identical to what this target would
+			// install (Current) is coexistence, not a blocking collision. A
+			// modified copy, or one at a different revision (Stale), diverges
+			// from what would be installed and stays a collision, so it is
+			// still surfaced; Garage ownership alone never exempts it.
+			inspection, err := inspectSkill(root, scan.Collisions[i].Skill, managed, revision)
+			if err != nil {
+				return report, err
+			}
+			scan.Collisions[i].Benign = inspection.State == stateCurrent
+			break
 		}
 	}
 	report.Collisions = scan.Collisions
@@ -903,7 +944,7 @@ func verifySkills(ctx context.Context, env skillsEnv, selected []string, w io.Wr
 	if verification.Problems > 0 {
 		return fmt.Errorf("%w: %d problem(s) found", errSkillsNotCurrent, verification.Problems)
 	}
-	fmt.Fprintln(w, "\nAll managed skills and adopted manuals are Current, with no detected collisions in the inspected scope.")
+	fmt.Fprintln(w, "\nAll managed skills and adopted manuals are Current, with no blocking collisions in the inspected scope.")
 	return nil
 }
 
@@ -944,7 +985,7 @@ func inspectSkills(ctx context.Context, env skillsEnv, cfg projectConfig, select
 				result.Problems++
 			}
 		}
-		result.Problems += len(report.Extras) + len(report.Collisions) + incompleteCoverageCount(report.Coverage)
+		result.Problems += len(report.Extras) + blockingCollisionCount(report.Collisions) + incompleteCoverageCount(report.Coverage)
 	}
 	return result, nil
 }
@@ -980,6 +1021,11 @@ func writeTargetReport(w io.Writer, r targetReport, current manifestRepository) 
 		fmt.Fprintf(w, "  %-40s Extra (managed by Garage, but no longer a canonical skill)\n", e.Name)
 	}
 	for _, c := range r.Collisions {
+		if c.Benign {
+			fmt.Fprintf(w, "  coexisting: %s also exists at %s, an existing Garage installation for %s, identical to the managed copy\n",
+				c.Skill, c.Path, c.Owner)
+			continue
+		}
 		fmt.Fprintf(w, "  collision: %s\n", c.describe(r.Target.Config.Harness))
 	}
 	for _, c := range r.Coverage {
@@ -991,6 +1037,18 @@ func incompleteCoverageCount(coverage []string) int {
 	count := 0
 	for _, c := range coverage {
 		if strings.HasPrefix(c, "incomplete collision coverage:") {
+			count++
+		}
+	}
+	return count
+}
+
+// blockingCollisionCount counts the collisions that refuse an install. A
+// benign managed-peer collision is coexistence, not a problem.
+func blockingCollisionCount(collisions []skillCollision) int {
+	count := 0
+	for _, c := range collisions {
+		if !c.Benign {
 			count++
 		}
 	}
@@ -1105,6 +1163,9 @@ func installSkills(ctx context.Context, env skillsEnv, opts installOptions, w io
 			return err
 		}
 		for _, c := range report.Collisions {
+			if c.Benign {
+				continue
+			}
 			refusals = append(refusals, fmt.Sprintf("%s: %s. Resolve it by hand; there is no override.",
 				target.Config.Harness, c.describe(target.Config.Harness)))
 		}

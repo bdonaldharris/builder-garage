@@ -158,7 +158,8 @@ On macOS and Linux, `garage` is available as a Homebrew cask from Builder Garage
 brew tap bdonaldharris/tap
 brew trust --tap bdonaldharris/tap
 brew install --cask bdonaldharris/tap/garage
-garage version
+"$(brew --prefix)/bin/garage" version
+which garage
 ```
 
 **Always use the full name, `bdonaldharris/tap/garage`.** homebrew/core has an unrelated formula also called `garage` (the Garage object store), which installs a different `garage` command. `brew install garage` would install that one instead, and it conflicts with this cask on Homebrew's `bin`.
@@ -171,7 +172,7 @@ Homebrew requires you to trust a third-party tap before it uses its casks. `brew
 
 To check the archive the cask uses yourself, verify the release's manifest as above. Then compare the cask's `sha256` for your platform and architecture with the manifest's entry for `garage_<version>_<darwin|linux>_<arch>.tar.gz`.
 
-Use one installation method at a time: the Homebrew cask, a Linux package (`/usr/bin`), or [`install.sh`](../install.sh) (`~/.local/bin`), so that only one `garage` is on your `PATH`.
+Use one installation method at a time: the Homebrew cask, a Linux package (`/usr/bin`), [`install.sh`](../install.sh) (`~/.local/bin`), or `go install` (`$GOPATH/bin`), so that only one `garage` is on your `PATH`. When more than one is present, PATH order determines which one runs: `which garage` shows the active binary, and `type -a garage` lists all of them.
 
 ## npm
 
@@ -179,10 +180,11 @@ On macOS and Linux, `garage` is also published to npm as [`@buildergarage/garage
 
 ```sh
 npm install -g @buildergarage/garage
-garage version
+"$(npm config get prefix)/bin/garage" version
+which garage
 ```
 
-Or run it once with `npx @buildergarage/garage version`.
+With nvm, `npm config get prefix` returns the nvm-managed prefix; the path resolves correctly. Or run it once with `npx @buildergarage/garage version`.
 
 **Always use the full name, `@buildergarage/garage`.** The unscoped npm package `garage` is unrelated to Builder Garage: `npx garage` runs it instead, and npm refuses to install both, since each installs a `garage` command.
 
@@ -204,7 +206,24 @@ To check the packages yourself:
 
    The two checksums are the same.
 
-Use one installation method at a time, so that only one `garage` is on your `PATH`.
+Use one installation method at a time — Homebrew, npm, [`install.sh`](../install.sh) (`~/.local/bin`), or `go install` (`$GOPATH/bin`) — so that only one `garage` is on your `PATH`. When more than one is present, PATH order determines which one runs: `which garage` shows the active binary, and `type -a garage` lists all of them.
+
+## Unexpected version after installation
+
+If `which garage` does not point to the expected installation prefix, or `garage version` reports an unexpected version, a PATH conflict is possible. Check the resolved executable before concluding that more than one `garage` is installed.
+
+**Identify the conflict:**
+
+```sh
+type -a garage          # macOS and Linux: list all matching executables
+where.exe garage        # Windows: list all matching executables
+```
+
+**Resolution options:**
+
+- **Replace the development binary with a release.** From your repository checkout, run `./install.sh --release` (or `./install.sh --release --version vX.Y.Z` for a specific version). This replaces the source-built binary in `~/.local/bin` with the verified release binary.
+- **Remove the development binary.** Delete or rename the binary at the path shown by `type -a garage` that precedes the release installation, then verify with `which garage` that the correct one is active.
+- **Invoke the release binary directly.** Use its absolute path, for example `"$(brew --prefix)/bin/garage" version` or `"$(npm config get prefix)/bin/garage" version`, to bypass PATH precedence.
 
 ## macOS installer packages
 

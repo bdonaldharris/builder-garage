@@ -24,6 +24,8 @@ garage skills install
 - **Why the reinstall.** It gives agents the skill versions that carry the hotfix rules (E11).
 - **Every environment needs it,** including remote or hosted agent setups, which install their own copy.
 
+**Development binary vs. PATH binary.** Normal Builder Garage dogfooding uses the intentionally adopted published release, including its released skills and adopted manuals. Build and test unreleased components explicitly in the development environment without replacing the operational release. `garage version` runs whatever `garage` is first on your PATH, which may be a development binary or a release binary from Homebrew or npm. After `make build`, use `./garage version` from the repository root to confirm the version your development build reports. `go install ./cmd/garage` places a binary in `$GOPATH/bin` (typically `~/go/bin`), which is usually on PATH and may shadow a release install in the same way as `install.sh`.
+
 ## Two separate gates
 
 Every substantive change passes two gates. They answer different questions at different times, and neither replaces the other.

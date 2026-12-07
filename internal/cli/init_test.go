@@ -1117,3 +1117,20 @@ func TestInitHandlesTheReleaseBranch(t *testing.T) {
 		}
 	})
 }
+
+// TestInitFlagsRefusePlaceholderAuthorities pins non-interactive init to guided
+// setup's rule: a placeholder authority is refused and nothing is written.
+func TestInitFlagsRefusePlaceholderAuthorities(t *testing.T) {
+	for _, flag := range []string{"--workflow-owner", "--change-acceptor", "--product-intent-acceptor"} {
+		t.Run(flag, func(t *testing.T) {
+			dir := newProjectDir(t)
+			_, _, err := runCLI(t, "dev", initArgs(flag, "ROLE")...)
+			if err == nil || !strings.Contains(err.Error(), "looks like a placeholder") {
+				t.Fatalf("error = %v, want a placeholder refusal", err)
+			}
+			if _, statErr := os.Stat(configPathIn(dir)); statErr == nil {
+				t.Errorf("a configuration was written despite the refusal")
+			}
+		})
+	}
+}

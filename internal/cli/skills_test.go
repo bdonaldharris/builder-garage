@@ -108,7 +108,7 @@ func (f *skillsFixture) writeConfig(harnesses ...string) {
 	if len(harnesses) > 0 {
 		content += "tooling:\n  skill_targets:\n"
 		for _, h := range harnesses {
-			content += skillTargetYAML(h, map[string]string{"claude-code": "2.1.277", "codex": "0.137.0", "copilot-cli": "1.0.93-1", "cursor": "2026.11.19-f005e9d"}[h])
+			content += skillTargetYAML(h, map[string]string{"claude-code": "2.1.277", "codex": "0.137.0", "copilot-cli": "1.0.93-1", "cursor": "2026.11.19-f005e9d", "warp-desktop": "unverified"}[h])
 		}
 	}
 	mustMkdir(f.t, filepath.Join(f.Project, garageDirName))
@@ -119,10 +119,11 @@ func (f *skillsFixture) writeConfig(harnesses ...string) {
 
 func (f *skillsFixture) root(harness string) string {
 	return map[string]string{
-		"claude-code": filepath.Join(f.Home, ".claude", "skills"),
-		"codex":       filepath.Join(f.Home, ".codex", "skills"),
-		"copilot-cli": filepath.Join(f.Home, ".copilot", "skills"),
-		"cursor":      filepath.Join(f.Home, ".cursor", "skills"),
+		"claude-code":  filepath.Join(f.Home, ".claude", "skills"),
+		"codex":        filepath.Join(f.Home, ".codex", "skills"),
+		"copilot-cli":  filepath.Join(f.Home, ".copilot", "skills"),
+		"cursor":       filepath.Join(f.Home, ".cursor", "skills"),
+		"warp-desktop": filepath.Join(f.Home, ".warp", "skills"),
 	}[harness]
 }
 
@@ -373,13 +374,68 @@ func TestCursorCoverageDistinguishesEscapingSymlinkAndUnsafeSkill(t *testing.T) 
 	}
 }
 
-func TestCursorReportsGarageOwnedClaudeConflict(t *testing.T) {
+// A Garage-managed peer copy that is identical to what the target would
+// install is coexistence, not a blocking collision (#281). Cursor and Warp
+// are the harnesses whose read paths include peer harnesses' home roots.
+func TestCursorCoexistsWithGarageManagedClaude(t *testing.T) {
 	f := newSkillsFixture(t, "claude-code", "cursor")
 	f.mustInstall(installOptions{Targets: []string{"claude-code"}})
-	out, err := f.install(installOptions{Targets: []string{"cursor"}})
-	if !errors.Is(err, errInstallRefused) || !strings.Contains(out, "existing Garage installation for Claude Code") {
-		t.Fatalf("Cursor collision ownership = %v\n%s", err, out)
+	out := f.mustInstall(installOptions{Targets: []string{"cursor"}})
+	if _, err := os.Stat(filepath.Join(f.root("cursor"), "alpha", skillEntryFile)); err != nil {
+		t.Fatalf("cursor skills not installed despite benign managed peer: %v\n%s", err, out)
 	}
+	vout, err := f.verify()
+	if err != nil {
+		t.Fatalf("verify after coexisting install = %v\n%s", err, vout)
+	}
+	if !strings.Contains(vout, "coexisting:") || !strings.Contains(vout, "existing Garage installation for Claude Code") {
+		t.Errorf("verify lacks a coexistence note:\n%s", vout)
+	}
+}
+
+func TestWarpCoexistsWithGarageManagedPeers(t *testing.T) {
+	f := newSkillsFixture(t, "claude-code", "codex", "warp-desktop")
+	f.mustInstall(installOptions{Targets: []string{"claude-code", "codex"}})
+	out := f.mustInstall(installOptions{Targets: []string{"warp-desktop"}})
+	if _, err := os.Stat(filepath.Join(f.root("warp-desktop"), "alpha", skillEntryFile)); err != nil {
+		t.Fatalf("warp skills not installed despite benign managed peers: %v\n%s", err, out)
+	}
+	vout, err := f.verify()
+	if err != nil {
+		t.Fatalf("verify after coexisting install = %v\n%s", err, vout)
+	}
+	// Warp reads both ~/.claude/skills and ~/.codex/skills; each holds the two
+	// managed skills, so all four are coexisting rather than blocking.
+	if n := strings.Count(vout, "coexisting:"); n != 4 {
+		t.Errorf("coexisting notes = %d, want 4:\n%s", n, vout)
+	}
+}
+
+// A managed peer copy that diverges from what the target would install — a
+// different revision, or a hand-modified copy — is still surfaced and still
+// blocks. Garage ownership alone never exempts a collision (#281).
+func TestManagedPeerDivergentStillBlocksWarp(t *testing.T) {
+	t.Run("stale peer revision", func(t *testing.T) {
+		f := newSkillsFixture(t, "claude-code", "warp-desktop")
+		f.mustInstall(installOptions{Targets: []string{"claude-code"}})
+		f.Build = buildRevision{Revision: testRevisionB, Clean: true}
+		out, err := f.install(installOptions{Targets: []string{"warp-desktop"}})
+		if !errors.Is(err, errInstallRefused) || !strings.Contains(out, "existing Garage installation for Claude Code") {
+			t.Fatalf("a stale managed peer must still block warp: err=%v\n%s", err, out)
+		}
+		if _, statErr := os.Stat(f.root("warp-desktop")); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Error("warp target was written despite a blocking collision")
+		}
+	})
+	t.Run("modified peer", func(t *testing.T) {
+		f := newSkillsFixture(t, "claude-code", "warp-desktop")
+		f.mustInstall(installOptions{Targets: []string{"claude-code"}})
+		mustWrite(t, filepath.Join(f.root("claude-code"), "alpha", skillEntryFile), "hand-edited")
+		out, err := f.install(installOptions{Targets: []string{"warp-desktop"}})
+		if !errors.Is(err, errInstallRefused) || !strings.Contains(out, "existing Garage installation for Claude Code") {
+			t.Fatalf("a modified managed peer must still block warp: err=%v\n%s", err, out)
+		}
+	})
 }
 
 func TestSkillsInstallThenVerifyIsCurrent(t *testing.T) {
@@ -699,6 +755,18 @@ func TestHarnessVersionFromOutput(t *testing.T) {
 				t.Errorf("harnessVersionFrom(%q) = %q, want %q", tc.output, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestWarpDesktopTargetUsesDedicatedUnverifiedProbe(t *testing.T) {
+	if got := supportedSkillTargets["warp-desktop"].Default; got != "~/.warp/skills" {
+		t.Fatalf("Warp desktop default path = %q", got)
+	}
+	if got := otherReadPaths(resolvedTarget{Config: skillTarget{Harness: "warp-desktop"}, Root: "/home/test/.warp/skills"}, ".", "/home/test", func(string) string { return "" }); len(got) == 0 {
+		t.Fatal("Warp desktop collision paths are empty")
+	}
+	if _, err := probeWarpDesktopVersion(); err == nil || !strings.Contains(err.Error(), "standalone Warp Agent CLI is not used") {
+		t.Fatalf("probeWarpDesktopVersion() error = %v", err)
 	}
 }
 
