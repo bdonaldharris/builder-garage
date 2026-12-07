@@ -6,7 +6,7 @@ Every step that needs a human is the maintainer's. An agent never tags or approv
 
 ## Before you start
 
-- **Use `garage` `v0.3.0` or later, with the skills reinstalled.** Builder Garage's configuration names a release branch (`release_branch`), which earlier releases cannot read: they fail `garage config validate`, and every skill stops ([CONTRIBUTING: Minimum garage version](../CONTRIBUTING.md#minimum-garage-version)). After upgrading, run `garage skills install`.
+- **Use `garage` `v0.8.0` or later, with the skills reinstalled.** Builder Garage's configuration keeps its suggestions backlog in GitHub Discussions, which `v0.7.0` and earlier cannot read: they fail `garage config validate`, and every skill stops ([CONTRIBUTING: Minimum garage version](../CONTRIBUTING.md#minimum-garage-version)). After upgrading, run `garage skills install`.
 - **Open a release issue** from the "Release" issue form, labeled `release`. List every member issue and pull request merged into `staging` since the last release, and every hotfix and synchronization issue since then.
 
 ## 1. Confirm the release-candidate precondition
