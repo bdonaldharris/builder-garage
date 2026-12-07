@@ -144,13 +144,14 @@ var setCompanions = map[string]string{
 	"small-corrections-without-issue": "small-corrections",
 	"small-correction-classifier":     "small-corrections",
 	"discovery-trigger":               "discovery",
+	"suggestions-category":            "suggestions-backlog",
 }
 
 func newConfigSetCommand() *cobra.Command {
 	var yes bool
 	var request, classifier string
 	var withoutIssue bool
-	var triggers []string
+	var triggers, categories []string
 	cmd := &cobra.Command{
 		Use:   "set SETTING VALUE",
 		Short: "Set one setting",
@@ -163,12 +164,18 @@ Settings that depend on each other are set together:
   set small-corrections enabled --small-correction-classifier ROLE
       [--small-corrections-without-issue]
   set discovery triggers --discovery-trigger "NAME|WHEN" ...
+  set suggestions-backlog discussions --suggestions-category "NAME|WHEN" ...
 
 Setting discovery to implementer-judgment removes its discovery triggers,
-and disabling small corrections removes small-corrections-without-issue,
-because those apply only to the other choice; the change shown before
-writing lists them. Any other change that would leave the configuration
-invalid is refused with the reason.
+disabling small corrections removes small-corrections-without-issue, and
+setting suggestions-backlog to an issue or none removes its Discussion
+categories, because those apply only to the other choice; the change shown
+before writing lists them. Any other change that would leave the
+configuration invalid is refused with the reason.
+
+Discussion categories are created by a person in the repository's GitHub
+settings. NAME is a category's slug; Garage never creates a category or
+checks that it exists.
 
 ` + settingsHelp(optionValue),
 		Example: `  garage config set integration-branch main
@@ -189,6 +196,8 @@ invalid is refused with the reason.
 					companions[flag] = []string{strconv.FormatBool(withoutIssue)}
 				case "discovery-trigger":
 					companions[flag] = triggers
+				case "suggestions-category":
+					companions[flag] = categories
 				}
 			}
 			return runConfigRequest(cmd, yes, configRequest{Verb: verbSet, Settings: args[:1], Value: args[1], Companions: companions})
@@ -199,6 +208,7 @@ invalid is refused with the reason.
 	f.StringVar(&classifier, "small-correction-classifier", "", "who decides that a change is a small correction, ROLE[:MEMBERS], with small-corrections")
 	f.BoolVar(&withoutIssue, "small-corrections-without-issue", false, "a small correction may be proposed without an issue, with small-corrections")
 	f.StringArrayVar(&triggers, "discovery-trigger", nil, "a discovery trigger, NAME|WHEN, with discovery triggers (repeatable; replaces the triggers)")
+	f.StringArrayVar(&categories, "suggestions-category", nil, "a Discussion category, NAME|WHEN where NAME is its slug, with suggestions-backlog discussions (repeatable; replaces the categories)")
 	addYesFlag(cmd, &yes)
 	return cmd
 }
@@ -404,8 +414,10 @@ func writeConfigSummary(w io.Writer, cfg projectConfig) error {
 		}
 	}
 	row("E6", "release conditions", namesOrDefault(conditions, "none (default)"))
-	if pc.SuggestionsBacklog != nil {
-		row("E7", "suggestions backlog", *pc.SuggestionsBacklog)
+	if b := pc.SuggestionsBacklog; b != nil && b.Discussions != nil {
+		row("E7", "suggestions backlog", "GitHub Discussions: "+strings.Join(namedConditionNames(b.Discussions.Categories), ", "))
+	} else if b != nil {
+		row("E7", "suggestions backlog", b.Ref)
 	} else {
 		row("E7", "suggestions backlog", "the "+defaultSuggestionsIssue+" issue (default)")
 	}

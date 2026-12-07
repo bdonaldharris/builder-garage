@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -32,18 +33,18 @@ type projectConfig struct {
 
 // projectChoices holds the extension points E1 to E12.
 type projectChoices struct {
-	IntegrationBranch    *string            `yaml:"integration_branch,omitempty"`     // E1
-	PRReviewTriggers     *[]namedCondition  `yaml:"pr_review_triggers,omitempty"`     // E2
-	AutomatedReviewer    *automatedReviewer `yaml:"automated_reviewer,omitempty"`     // E3
-	SmallCorrections     *smallCorrections  `yaml:"small_corrections,omitempty"`      // E4
-	Discovery            *discoveryChoice   `yaml:"discovery,omitempty"`              // E5
-	ReleaseConditions    *[]releaseCond     `yaml:"release_conditions,omitempty"`     // E6
-	SuggestionsBacklog   *string            `yaml:"suggestions_backlog,omitempty"`    // E7
-	Authorities          *authorities       `yaml:"authorities,omitempty"`            // E8
-	UserFacingInspection *inspectionChoice  `yaml:"user_facing_inspection,omitempty"` // E9
-	Guidance             *guidanceChoice    `yaml:"guidance,omitempty"`               // E10
-	ReleaseBranch        *string            `yaml:"release_branch,omitempty"`         // E11
-	Stacks               *[]stackConfig     `yaml:"stacks,omitempty"`                 // E12
+	IntegrationBranch    *string             `yaml:"integration_branch,omitempty"`     // E1
+	PRReviewTriggers     *[]namedCondition   `yaml:"pr_review_triggers,omitempty"`     // E2
+	AutomatedReviewer    *automatedReviewer  `yaml:"automated_reviewer,omitempty"`     // E3
+	SmallCorrections     *smallCorrections   `yaml:"small_corrections,omitempty"`      // E4
+	Discovery            *discoveryChoice    `yaml:"discovery,omitempty"`              // E5
+	ReleaseConditions    *[]releaseCond      `yaml:"release_conditions,omitempty"`     // E6
+	SuggestionsBacklog   *suggestionsBacklog `yaml:"suggestions_backlog,omitempty"`    // E7
+	Authorities          *authorities        `yaml:"authorities,omitempty"`            // E8
+	UserFacingInspection *inspectionChoice   `yaml:"user_facing_inspection,omitempty"` // E9
+	Guidance             *guidanceChoice     `yaml:"guidance,omitempty"`               // E10
+	ReleaseBranch        *string             `yaml:"release_branch,omitempty"`         // E11
+	Stacks               *[]stackConfig      `yaml:"stacks,omitempty"`                 // E12
 }
 
 // stackConfig declares one stacked-PR initiative (E12). The stack's registry
@@ -80,6 +81,78 @@ var githubLoginPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z
 type namedCondition struct {
 	Name        string `yaml:"name"`
 	AppliesWhen string `yaml:"applies_when"`
+}
+
+// suggestionsBacklog is the suggestions backlog (E7). It is written either as
+// a scalar, an issue reference such as "#24" or "none", held in Ref, or as a
+// mapping naming a GitHub Discussions destination, held in Discussions.
+// Exactly one form is set. The scalar form is unchanged from earlier
+// releases, which refuse the mapping form.
+type suggestionsBacklog struct {
+	Ref         string
+	Discussions *discussionsBacklog
+}
+
+// discussionsBacklog keeps suggestions in GitHub Discussions, in categories
+// a person has already created in the repository. Each category is named by
+// its slug, with a description of when it applies. Garage never creates a
+// category or checks that one exists.
+type discussionsBacklog struct {
+	Destination string            `yaml:"destination"`
+	Categories  *[]namedCondition `yaml:"categories,omitempty"`
+}
+
+// MarshalYAML writes the form that is set, so a scalar value is written as
+// the plain scalar earlier releases wrote.
+func (b suggestionsBacklog) MarshalYAML() (any, error) {
+	if b.Discussions != nil {
+		return b.Discussions, nil
+	}
+	return b.Ref, nil
+}
+
+// UnmarshalYAML reads either form. The decoder's strict field checking does
+// not reach a custom unmarshaler, so the mapping form's keys, and its
+// categories' keys, are checked here.
+func (b *suggestionsBacklog) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		*b = suggestionsBacklog{}
+		return n.Decode(&b.Ref)
+	case yaml.MappingNode:
+		if err := checkMappingKeys(n, "suggestions_backlog", "destination", "categories"); err != nil {
+			return err
+		}
+		if c := mappingValue(n, "categories"); c != nil && c.Kind == yaml.SequenceNode {
+			for i, item := range c.Content {
+				if item.Kind != yaml.MappingNode {
+					continue
+				}
+				if err := checkMappingKeys(item, fmt.Sprintf("suggestions_backlog.categories[%d]", i), "name", "applies_when"); err != nil {
+					return err
+				}
+			}
+		}
+		var d discussionsBacklog
+		if err := n.Decode(&d); err != nil {
+			return err
+		}
+		*b = suggestionsBacklog{Discussions: &d}
+		return nil
+	default:
+		return fmt.Errorf("line %d: suggestions_backlog must be an issue reference such as \"#24\", %q, or a %q mapping", n.Line, backlogNone, backlogDiscussions)
+	}
+}
+
+// checkMappingKeys refuses a key outside allowed, as the strict decoder
+// would.
+func checkMappingKeys(n *yaml.Node, where string, allowed ...string) error {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if key := n.Content[i]; !slices.Contains(allowed, key.Value) {
+			return fmt.Errorf("line %d: field %s not found in %s", key.Line, key.Value, where)
+		}
+	}
+	return nil
 }
 
 type automatedReviewer struct {
@@ -161,7 +234,13 @@ const (
 	discoveryJudgment = "implementer-judgment"
 	discoveryTriggers = "triggers"
 	backlogNone       = "none"
-	scopeUser         = "user"
+	// backlogDiscussions selects GitHub Discussions as the suggestions
+	// backlog (E7).
+	backlogDiscussions = "discussions"
+	// maxDiscussionCategories is GitHub's documented limit on a
+	// repository's Discussion categories.
+	maxDiscussionCategories = 25
+	scopeUser               = "user"
 
 	defaultIntegrationBranch = "staging"
 	defaultSuggestionsIssue  = "Application Improvement Suggestions"
@@ -333,8 +412,8 @@ func validateConfig(cfg projectConfig) configProblems {
 		}
 	}
 
-	if b := pc.SuggestionsBacklog; b != nil && *b != backlogNone && !issueRefPattern.MatchString(*b) {
-		add("project.suggestions_backlog (E7) must be an issue reference such as \"#24\", or %q, not %q", backlogNone, *b)
+	if b := pc.SuggestionsBacklog; b != nil {
+		checkSuggestionsBacklog(&p, *b)
 	}
 
 	a := pc.Authorities
@@ -475,6 +554,41 @@ func checkNamedConditions(p *configProblems, field string, list []namedCondition
 			*p = append(*p, fmt.Sprintf("%s: duplicate name %q", item, c.Name))
 		}
 		seen[c.Name] = true
+	}
+}
+
+// checkSuggestionsBacklog validates the suggestions backlog (E7): an issue
+// reference, "none", or a GitHub Discussions destination naming at least one
+// category. Whether Discussions is enabled, and whether the categories
+// exist, is not checked: validation does not read GitHub.
+func checkSuggestionsBacklog(p *configProblems, b suggestionsBacklog) {
+	d := b.Discussions
+	if d == nil {
+		if b.Ref != backlogNone && !issueRefPattern.MatchString(b.Ref) {
+			*p = append(*p, fmt.Sprintf("project.suggestions_backlog (E7) must be an issue reference such as \"#24\", %q, or a %q destination, not %q", backlogNone, backlogDiscussions, b.Ref))
+		}
+		return
+	}
+	if d.Destination != backlogDiscussions {
+		*p = append(*p, fmt.Sprintf("project.suggestions_backlog.destination (E7) must be %q, not %q", backlogDiscussions, d.Destination))
+	}
+	const field = "project.suggestions_backlog.categories (E7)"
+	if d.Categories == nil || len(*d.Categories) == 0 {
+		*p = append(*p, field+" must list at least one Discussion category that exists in the repository")
+		return
+	}
+	list := *d.Categories
+	if len(list) > maxDiscussionCategories {
+		*p = append(*p, fmt.Sprintf("%s lists %d categories; a repository has at most %d", field, len(list), maxDiscussionCategories))
+	}
+	checkNamedConditions(p, field, list)
+	for i, c := range list {
+		if strings.TrimSpace(c.Name) == "" || strings.ContainsAny(c.Name, "\r\n") {
+			continue // reported by checkNamedConditions
+		}
+		if strings.IndexFunc(c.Name, unicode.IsSpace) >= 0 || strings.Contains(c.Name, "|") {
+			*p = append(*p, fmt.Sprintf("%s[%d].name must be the category's slug, a single word without spaces or \"|\", not %q", field, i, c.Name))
+		}
 	}
 }
 

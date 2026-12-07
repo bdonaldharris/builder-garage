@@ -340,18 +340,41 @@ var configSettings = []configSetting{
 		label: "Improvement suggestions",
 		get:   func(c *projectConfig) any { return present(proj(c).SuggestionsBacklog) },
 		set:   func(d, s *projectConfig) { projectOf(d).SuggestionsBacklog = projectOf(s).SuggestionsBacklog },
-		options: []configOption{{
-			name: "suggestions-backlog", format: "#NUMBER|none",
-			about:  "the issue that collects improvement suggestions, or none",
-			def:    fmt.Sprintf("the issue named %q", defaultSuggestionsIssue),
-			fields: []string{"project.suggestions_backlog"},
-			get:    func(c *projectConfig) []string { return stringValue(proj(c).SuggestionsBacklog) },
-			set: func(c *projectConfig, v string) error {
-				projectOf(c).SuggestionsBacklog = &v
-				return nil
+		options: []configOption{
+			{
+				name: "suggestions-backlog", format: "#NUMBER|none|" + backlogDiscussions,
+				about:  "the issue that collects improvement suggestions, none, or GitHub Discussions",
+				def:    fmt.Sprintf("the issue named %q", defaultSuggestionsIssue),
+				fields: []string{"project.suggestions_backlog", "project.suggestions_backlog.destination"},
+				get: func(c *projectConfig) []string {
+					b := proj(c).SuggestionsBacklog
+					switch {
+					case b == nil:
+						return nil
+					case b.Discussions != nil:
+						return []string{backlogDiscussions}
+					default:
+						return []string{b.Ref}
+					}
+				},
+				set: func(c *projectConfig, v string) error {
+					if v != backlogDiscussions {
+						// Categories belong to the Discussions destination, so
+						// choosing an issue or none removes them.
+						projectOf(c).SuggestionsBacklog = &suggestionsBacklog{Ref: v}
+						return nil
+					}
+					d := discussionsBacklog{Destination: backlogDiscussions}
+					if old := proj(c).SuggestionsBacklog; old != nil && old.Discussions != nil {
+						d.Categories = old.Discussions.Categories
+					}
+					projectOf(c).SuggestionsBacklog = &suggestionsBacklog{Discussions: &d}
+					return nil
+				},
+				unset: func(c *projectConfig) { projectOf(c).SuggestionsBacklog = nil },
 			},
-			unset: func(c *projectConfig) { projectOf(c).SuggestionsBacklog = nil },
-		}},
+			suggestionsCategoryOption(),
+		},
 	},
 	authoritySetting("workflow_owner", "Workflow Owner", "workflow-owner",
 		"who owns the workflow and decides workflow questions", true,
@@ -672,6 +695,44 @@ func namedConditionOption(name, about, field string,
 		parse:  parseNamedCondition,
 		key:    func(n namedCondition) string { return n.Name },
 	})
+}
+
+// suggestionsCategoryOption is the list of Discussion categories of a GitHub
+// Discussions suggestions backlog (E7). A category is added only while
+// Discussions is the configured destination: it is set together with the
+// destination, so adding one never silently changes where suggestions go.
+func suggestionsCategoryOption() configOption {
+	o := namedConditionOption(
+		"suggestions-category", "a Discussion category, named by its slug, and when it applies",
+		"project.suggestions_backlog.categories",
+		func(c *projectConfig) *[]namedCondition {
+			if b := proj(c).SuggestionsBacklog; b != nil && b.Discussions != nil {
+				return b.Discussions.Categories
+			}
+			return nil
+		},
+		func(c *projectConfig, list *[]namedCondition) {
+			pc := projectOf(c)
+			if pc.SuggestionsBacklog == nil || pc.SuggestionsBacklog.Discussions == nil {
+				if list == nil {
+					return // no categories to clear; the destination stays as it is
+				}
+				// Reached only through add, which refuses unless Discussions
+				// is the destination.
+				pc.SuggestionsBacklog = &suggestionsBacklog{Discussions: &discussionsBacklog{Destination: backlogDiscussions}}
+			}
+			pc.SuggestionsBacklog.Discussions.Categories = list
+		},
+	)
+	add := o.add
+	o.add = func(c *projectConfig, v string) error {
+		if b := proj(c).SuggestionsBacklog; b == nil || b.Discussions == nil {
+			return fmt.Errorf("suggestions-category applies only when suggestions-backlog is %s; set them together: "+
+				"garage config set suggestions-backlog %s --suggestions-category \"NAME|WHEN\"", backlogDiscussions, backlogDiscussions)
+		}
+		return add(c, v)
+	}
+	return o
 }
 
 func stringValue(v *string) []string {

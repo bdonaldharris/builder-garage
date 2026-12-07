@@ -108,6 +108,7 @@ func desiredFrom(t *testing.T, args ...string) projectConfig {
 	f.DiscoveryTriggers = readAll("discovery-trigger")
 	f.ReleaseConditions = readAll("release-condition")
 	f.SuggestionsBacklog = read("suggestions-backlog")
+	f.SuggestionsCategories = readAll("suggestions-category")
 	f.WorkflowOwner = read("workflow-owner")
 	f.ChangeAcceptor = read("change-acceptor")
 	f.ProductIntentAcceptor = read("product-intent-acceptor")
@@ -258,6 +259,11 @@ func TestInitRejectsInvalidValuesAndWritesNothing(t *testing.T) {
 		"small corrections": {"--small-corrections", "sometimes"},
 		"reviewer request":  {"--automated-reviewer", "codex"},
 		"without issue":     {"--small-corrections-without-issue"},
+		"no category":       {"--suggestions-backlog", "discussions"},
+		"category alone":    {"--suggestions-category", "ideas|an idea"},
+		"category issue":    {"--suggestions-backlog", "#24", "--suggestions-category", "ideas|an idea"},
+		"category format":   {"--suggestions-backlog", "discussions", "--suggestions-category", "ideas"},
+		"category slug":     {"--suggestions-backlog", "discussions", "--suggestions-category", "Show and tell|a demo"},
 	}
 	for name, extra := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -1132,5 +1138,33 @@ func TestInitFlagsRefusePlaceholderAuthorities(t *testing.T) {
 				t.Errorf("a configuration was written despite the refusal")
 			}
 		})
+	}
+}
+
+func TestInitWritesADiscussionsSuggestionsBacklog(t *testing.T) {
+	dir := newProjectDir(t)
+	if _, _, err := runCLI(t, "dev", initArgs(
+		"--suggestions-backlog", "discussions",
+		"--suggestions-category", "engineering-suggestions|a non-blocking improvement noticed in review",
+		"--suggestions-category", "q-a|a question about intended behavior",
+	)...); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	cfg := mustLoadValid(t, dir)
+	b := cfg.Project.SuggestionsBacklog
+	if b == nil || b.Discussions == nil || strings.Join(namedConditionNames(b.Discussions.Categories), ",") != "engineering-suggestions,q-a" {
+		t.Fatalf("suggestions backlog = %+v", b)
+	}
+	if got := readFile(t, configPathIn(dir)); !strings.Contains(got, "  suggestions_backlog:\n    destination: discussions\n    categories:\n      - name: engineering-suggestions\n") {
+		t.Errorf("the Discussions form was not written as a mapping:\n%s", got)
+	}
+
+	// Running init again changes nothing, and an upgrade keeps the form.
+	before := readFile(t, configPathIn(dir))
+	if _, _, err := runCLI(t, "dev", "init"); err != nil {
+		t.Fatalf("init again: %v", err)
+	}
+	if after := readFile(t, configPathIn(dir)); after != before {
+		t.Errorf("init again changed the configuration:\n%s", after)
 	}
 }

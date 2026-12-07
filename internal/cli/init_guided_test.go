@@ -413,3 +413,50 @@ func TestGuidedSetupAsksForTheReleaseBranch(t *testing.T) {
 		}
 	})
 }
+
+func TestGuidedSetupOffersADiscussionsSuggestionsBacklog(t *testing.T) {
+	noDefaultBranch(t)
+	guided := t.TempDir()
+	answers := append([]string(nil), defaultAnswers[:6]...)
+	answers = append(answers,
+		"4",                                  // suggestions: GitHub Discussions
+		"Show and tell",                      // refused: not a slug
+		"engineering-suggestions",            // category slug
+		"a non-blocking improvement noticed", // when it applies
+		"y",
+		"engineering-suggestions", // refused: already listed
+		"q-a", "a question about intended behavior", "n",
+	)
+	answers = append(answers, defaultAnswers[7:]...)
+	answers = append(answers, "y")
+	ask := &scriptedPrompter{answers: answers}
+	if _, err := initProject(guided, projectConfig{}, ask); err != nil {
+		t.Fatalf("guided setup: %v", err)
+	}
+	if len(ask.answers) != 0 {
+		t.Fatalf("unused answers %q", ask.answers)
+	}
+	transcript := ask.transcript()
+	for _, want := range []string{"GitHub Discussions", "created by a person in the repository's GitHub settings", "never creates one"} {
+		if !strings.Contains(transcript, want) {
+			t.Errorf("the guide does not explain %q:\n%s", want, transcript)
+		}
+	}
+
+	flagged := t.TempDir()
+	desired := desiredFrom(t,
+		"--discovery", "implementer-judgment",
+		"--suggestions-backlog", "discussions",
+		"--suggestions-category", "engineering-suggestions|a non-blocking improvement noticed",
+		"--suggestions-category", "q-a|a question about intended behavior",
+		"--workflow-owner", "lead maintainer:alice",
+		"--change-acceptor", "lead maintainer:alice",
+		"--product-intent-acceptor", "lead maintainer:alice",
+	)
+	if _, err := initProject(flagged, desired, nil); err != nil {
+		t.Fatalf("flag setup: %v", err)
+	}
+	if got, want := readFile(t, configPathIn(guided)), readFile(t, configPathIn(flagged)); got != want {
+		t.Errorf("guided setup wrote:\n%s\nthe equivalent flags write:\n%s", got, want)
+	}
+}

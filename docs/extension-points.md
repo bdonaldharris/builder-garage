@@ -1,6 +1,6 @@
 # Extension-Point Registry
 
-**Version:** 4. Version 4 adds E12, stacked pull requests ([#224](https://github.com/bdonaldharris/builder-garage/issues/224)). Version 3 added E11, the release branch for hotfixes ([#139](https://github.com/bdonaldharris/builder-garage/issues/139)). Version 1 also declared conditional stack or provider guidance at E10; it was retired under [#59](https://github.com/bdonaldharris/builder-garage/issues/59).
+**Version:** 5. Version 5 lets E7 name GitHub Discussions categories as the suggestions backlog ([#291](https://github.com/bdonaldharris/builder-garage/issues/291), [#289 decision](https://github.com/bdonaldharris/builder-garage/issues/289#issuecomment-7475437185) D1 and D6). Version 4 added E12, stacked pull requests ([#224](https://github.com/bdonaldharris/builder-garage/issues/224)). Version 3 added E11, the release branch for hotfixes ([#139](https://github.com/bdonaldharris/builder-garage/issues/139)). Version 1 also declared conditional stack or provider guidance at E10; it was retired under [#59](https://github.com/bdonaldharris/builder-garage/issues/59).
 **Status:** Canonical. Defined under [#32](https://github.com/bdonaldharris/builder-garage/issues/32), following the [#16 maintainer decision](https://github.com/bdonaldharris/builder-garage/issues/16#issuecomment-6836671788). That decision established the registry's role and its precedence. The entries below, including their allowed values and defaults, are accepted through this change's independent review and maintainer approval.
 
 This registry lists every point at which a project adopting Builder Garage may adapt the framework. For each point, it gives the values a project may choose, the canonical default, and the constraint the choice must keep. A project may adapt only what this registry declares. The rules no choice may weaken are in the [responsibility floor](responsibility-floor.md).
@@ -74,10 +74,10 @@ This registry lists every point at which a project adopting Builder Garage may a
 
 | | |
 | --- | --- |
-| **Allowed values** | A reference to one persistent issue, or none. With none, non-blocking observations stay in the follow-up section of the review record that raised them. |
+| **Allowed values** | A reference to one persistent issue; none, in which case non-blocking observations stay in the follow-up section of the review record that raised them; or GitHub Discussions, in one or more of the repository's existing Discussion categories, at most 25. Each category is named by its slug and says when it applies, so that a suggestion can be placed in the category that fits. |
 | **Default** | The repository's persistent issue named `Application Improvement Suggestions`, as the canonical skills describe. |
-| **Constraint** | A suggestion authorizes nothing until a person deliberately promotes it into separately scoped work. Non-blocking observations never block the current change. |
-| **Source** | [application-implementation-workflow: Consolidated suggestion backlog](../skills/application-implementation-workflow/SKILL.md#consolidated-suggestion-backlog), [#22 decision](https://github.com/bdonaldharris/builder-garage/issues/22#issuecomment-6830592571) item 5 |
+| **Constraint** | A suggestion authorizes nothing until a person deliberately promotes it into separately scoped work. Non-blocking observations never block the current change. Discussion categories are created by a person in the repository's settings; GitHub's API cannot create them, and Garage never creates them. `garage config validate` does not check that Discussions is enabled or that a named category exists. |
+| **Source** | [application-implementation-workflow: Consolidated suggestion backlog](../skills/application-implementation-workflow/SKILL.md#consolidated-suggestion-backlog), [#22 decision](https://github.com/bdonaldharris/builder-garage/issues/22#issuecomment-6830592571) item 5, [#289 decision](https://github.com/bdonaldharris/builder-garage/issues/289#issuecomment-7475437185) D1 |
 
 ### E8: Human authorities
 
