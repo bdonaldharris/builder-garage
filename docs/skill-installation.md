@@ -64,7 +64,9 @@ It also reports:
   | `claude-code` | the project's `.claude/skills` |
   | `codex` | `~/.agents/skills`, and the project's `.agents/skills` and `.codex/skills` |
   | `copilot-cli` | `~/.agents/skills` (only when `COPILOT_HOME` is unset or `~/.copilot`), and the project's `.github/skills`, `.agents/skills`, and `.claude/skills` |
-  | `warp-desktop` | `~/.agents/skills`, other documented global roots, and the project's documented harness skill roots |
+  | `warp-desktop` | `~/.agents/skills`, the home roots of the other supported harnesses, and the project's documented harness skill roots |
+
+- **Coexisting.** Builder Garage is meant to serve several agent harnesses in one environment. Where one harness also reads another's skill root — Warp desktop and Cursor read the home roots of the other supported harnesses — a same-named skill that is a *Garage-managed copy identical to what this target would install* is coexistence, not a blocking collision: it is reported but does not refuse the install. A managed copy that is modified or at a different revision, and any copy Garage does not manage, is still a collision. So an existing Garage installation for one harness never, by itself, prevents installing another.
 
 - **Harness version.** Garage runs each harness's `--version`. A version that differs from the target's `confirmed_version`, or that cannot be determined, is reported as **Unverified**. That is a warning, separate from skill integrity: the harness's behavior is not confirmed until it is re-tested.
 
@@ -96,9 +98,11 @@ CLI as a desktop identity or version proxy. Until Warp exposes a stable desktop
 metadata probe across all three platforms, install and verify report this
 target as **Unverified** with that reason.
 
-Every collision names its skill and path. A conflicting Garage installation
-for Claude Code or Codex is identified as such. Garage never removes,
-overwrites, adopts, or relocates a conflicting copy.
+Every collision names its skill and path. A Garage installation for a peer
+harness is identified as such: when its copy is identical to what Warp would
+install it is reported as coexisting and does not block, and when it diverges
+it remains a collision. Garage never removes, overwrites, adopts, or relocates
+a conflicting copy.
 
 `verify` exits successfully only when every canonical skill and every manual the project adopts is Current at every selected target, with no Extra skill, no leftover modified manual, and no collision. It writes nothing.
 
@@ -122,7 +126,7 @@ Skill targets are per user, and shared by every project installed from. The mani
 
 It plans every selected target first. It refuses, and writes nothing, when any of these holds:
 
-- **A collision exists.** There is no override; resolve it by hand.
+- **A blocking collision exists.** There is no override; resolve it by hand. A coexisting Garage-managed peer copy identical to what the target would install does not block.
 - **A Modified or Unmanaged copy would be replaced without consent.** `--replace SKILL` consents for that skill. The existing copy is then backed up first, under `skill-backups/<UTC time>/<harness>/<skill>/`, and replaced.
 - **A copy cannot be backed up safely**, because it contains a symbolic link or another entry that is not a regular file.
 - **The build is not clean**, and `--development` is not given.
