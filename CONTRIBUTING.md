@@ -13,16 +13,16 @@ Builder Garage is maintainer-led and community-contributed, and contributions ar
 
 ## Minimum garage version
 
-Work on this repository with **`garage` `v0.3.0` or later**, and reinstall the skills from it:
+Work on this repository with **`garage` `v0.8.0` or later**, and reinstall the skills from it:
 
 ```sh
-garage version          # v0.3.0 or later
+garage version          # v0.8.0 or later
 garage skills install
 ```
 
-- **Why the minimum.** Builder Garage's configuration names a release branch (`release_branch`). Releases before `v0.3.0` cannot read it: `garage config validate` fails with "field release_branch not found", and every canonical skill stops when validation fails.
-- **Why the reinstall.** It gives agents the skill versions that carry the hotfix rules (E11).
-- **Every environment needs it,** including remote or hosted agent setups, which install their own copy.
+- **Why the minimum.** Builder Garage's configuration keeps its suggestions backlog (E7) in [GitHub Discussions](#suggestions-explorations-defects-and-questions), a form that `garage` reads from `v0.8.0`. `v0.7.0` and earlier refuse it: `garage config validate` fails with "cannot unmarshal !!map into string" at `suggestions_backlog`, and every canonical skill stops when validation fails ([Project configuration](docs/configuration.md#github-discussions-as-the-suggestions-backlog)). The configuration's other settings, such as `release_branch` and `stacks`, were readable by earlier releases, so `v0.8.0` covers them too.
+- **Why the reinstall.** It gives agents the skill versions that route non-blocking observations to the configured Discussions categories.
+- **Every environment needs it,** including remote or hosted agent environments, which install their own `garage` and their own copy of the skills.
 
 **Development binary vs. PATH binary.** Normal Builder Garage dogfooding uses the intentionally adopted published release, including its released skills and adopted manuals. Build and test unreleased components explicitly in the development environment without replacing the operational release. `garage version` runs whatever `garage` is first on your PATH, which may be a development binary or a release binary from Homebrew or npm. After `make build`, use `./garage version` from the repository root to confirm the version your development build reports. `go install ./cmd/garage` places a binary in `$GOPATH/bin` (typically `~/go/bin`), which is usually on PATH and may shadow a release install in the same way as `install.sh`.
 
@@ -140,6 +140,27 @@ Once additional authorized maintainers are available, a maintainer-authored pull
 The lifecycle above applies to substantive changes. A small correction that changes no meaning, such as a typo, a broken link, or formatting, may be proposed directly as a pull request without an issue. It still requires maintainer approval.
 
 A maintainer decides whether a change is substantive and may ask for an issue first.
+
+## Suggestions, explorations, defects, and questions
+
+Not everything starts as a change. Builder Garage uses [GitHub Discussions](https://github.com/bdonaldharris/builder-garage/discussions) for observations that are not yet planned work, and for questions. Anyone can start a discussion ([D1 on #290](https://github.com/bdonaldharris/builder-garage/issues/290#issuecomment-7491753430)).
+
+| You have | Start a discussion in |
+| --- | --- |
+| A feature idea, application improvement, usability feedback, or non-blocking engineering observation | [Suggestions](https://github.com/bdonaldharris/builder-garage/discussions/categories/suggestions) |
+| A research observation, emerging engineering practice, experimental concept, proposal, or discovery candidate | [Explorations](https://github.com/bdonaldharris/builder-garage/discussions/categories/explorations) |
+| A suspected defect or unexpected behavior that needs investigation or triage | [Bugs](https://github.com/bdonaldharris/builder-garage/discussions/categories/bugs) |
+| A question about using, configuring, adopting, or troubleshooting the framework | [Questions](https://github.com/bdonaldharris/builder-garage/discussions/categories/questions) |
+
+Before you post, search the existing discussions and issues. If an open discussion already covers your observation, comment there instead.
+
+Suggestions, Explorations, and Bugs are Builder Garage's configured suggestions backlog ([E7](docs/extension-points.md#e7-improvement-suggestions-backlog)). Agents following the canonical skills route their non-blocking observations there too, choosing the category whose `applies_when` fits ([`.garage/config.yaml`](.garage/config.yaml)). Questions, Announcements, and Show and tell are for the community, and are not backlog destinations. Suggestions recorded before the switch to Discussions stay on [#24](https://github.com/bdonaldharris/builder-garage/issues/24), the historical record.
+
+- **How a discussion is evaluated.** The Workflow Owner evaluates each entry and records its disposition in the discussion. A new entry is *Recorded*: no decision has been made. The Workflow Owner may then record it as *Promoted*, *Deferred*, *Declined*, *Resolved*, or *Superseded* ([Suggestion dispositions](skills/application-implementation-workflow/SKILL.md#suggestion-dispositions-e7)). A label, or closing the discussion, reflects a recorded disposition; it never establishes one.
+- **How it becomes engineering work.** The Workflow Owner may promote a discussion into planned work under a governing issue. The issue links the discussion, and the discussion links the issue. The change then proceeds from that issue, as [How a substantive change proceeds](#how-a-substantive-change-proceeds) describes.
+- **A discussion never authorizes implementation.** A discussion is an observation, not a decision: it has no acceptance criteria, agreed scope, or review record. A report in Bugs does not establish a verified defect, and does not authorize a correction. Implementation starts only from a governing issue, and passes the [two separate gates](#two-separate-gates). From promotion on, every engineering decision, workflow record, review, and acceptance stays on the governing issue or pull request.
+- **Blocking findings stay on the governing issue or pull request.** A finding that blocks a change under way is recorded where that change is governed. A discussion is never an alternative destination for a blocking finding or for required workflow evidence.
+- **Security vulnerabilities never go to Discussions.** Report them privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## Working with agents
 
