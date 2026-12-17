@@ -133,6 +133,14 @@ project:
 - **Minimum `garage` version.** The Discussions form needs the first `garage` release after v0.7.0. Decoding is strict, so v0.7.0 and earlier refuse a configuration that uses it: `garage config validate` fails with `cannot unmarshal !!map into string` at the line of `suggestions_backlog`, and every skill stops. The schema version stays 2: `"#N"`, `none`, and an omitted key keep their meaning, and every configuration that was valid before remains valid.
 - **Transition.** Update `garage` first, then switch an existing configuration with `garage config set suggestions-backlog discussions --suggestions-category "NAME|WHEN" ...`, with `garage web`, or by editing the file. Switching back is `garage config set suggestions-backlog "#N"` or `none`. Switching moves no existing suggestion: content already in the backlog issue stays there.
 - **How agents use it.** The canonical skills route each non-blocking observation to a discussion in the best-fitting configured category, after checking for duplicates, and link it from the review record. If the destination is unavailable, they report it and keep the observation in the review record. Agents record suggestions; their dispositions beyond *Recorded* are the Workflow Owner's decision. The GitHub calls are in [GitHub Discussions operations](../skills/application-implementation-workflow/references/github-discussions.md) ([#292](https://github.com/bdonaldharris/builder-garage/issues/292)).
+- **Lifecycle.** A discussion's state reflects the dispositions recorded in it, and never establishes one.
+  - *Recorded*, *Promoted*, and *Deferred* discussions stay open.
+  - *Resolved*, *Declined*, and *Superseded* discussions are closed with GitHub's matching close reason.
+  - A discussion that holds several observations stays open until every observation has one of those final dispositions. It is labeled only when they all agree.
+  - A disposition label applies only if the project has created one, because Garage never creates labels.
+  - Each suggestion is judged against its intended outcome, not its wording. Only the Workflow Owner decides a disposition, or reopens a closed discussion.
+
+  The rules are in the skills' [Suggestion dispositions](../skills/application-implementation-workflow/SKILL.md#suggestion-dispositions-e7) section and in [Discussion lifecycle](../skills/application-implementation-workflow/references/github-discussions.md#discussion-lifecycle) ([#347](https://github.com/bdonaldharris/builder-garage/issues/347), from the [#346 decision](https://github.com/bdonaldharris/builder-garage/issues/346#issuecomment-7518132738)).
 
 ## Absent and invalid configuration
 

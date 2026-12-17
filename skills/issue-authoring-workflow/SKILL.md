@@ -184,6 +184,17 @@ A suggestion has one disposition at a time:
 
   The comment names the disposition and who decided it, and links the decision when it was made elsewhere.
 - **Reflections only.** A label, a native close reason, an answer state, or a filter may reflect a recorded disposition. It never establishes or authorizes one. Apply one only after the disposition is recorded, use only a label that already exists, and never create a label.
+- **In a GitHub Discussions backlog.** These rules apply only when the backlog is GitHub Discussions ([#346 decision](https://github.com/bdonaldharris/builder-garage/issues/346#issuecomment-7518132738) sections 5–8):
+  - **Purpose.** A suggestion is evaluated against its intended outcome, not its wording.
+    - Technical applicability alone does not leave a purpose outstanding.
+    - An alternative implementation or an established practice may fulfill it.
+    - What remains of a partly satisfied suggestion is weighed by its relevance and value.
+  - **Eligibility is not authorization.** A suggestion that qualifies for a disposition has none until the Workflow Owner decides it, and no disposition authorizes engineering work.
+  - **Each observation keeps its own disposition.** In a discussion that holds several observations, each keeps its own identity, provenance, disposition, evidence, and history.
+  - **History is never rewritten.** An original observation and its provenance are historical. The latest disposition comment for an observation is its current disposition.
+  - **Completed promoted work.** When promoted work concludes, the suggestion is evaluated again against the actual outcome. It is never resolved only because its issue or pull request closed.
+  - **Reopening.** A closed discussion is reopened only by an explicit Workflow Owner decision. Grounds include new evidence, demonstrated friction, a regression, changed requirements or product direction, or a superseding record that falls short of the original purpose. Routing a new suggestion never reopens one.
+  - **Native state.** [Discussion lifecycle](references/github-discussions.md#discussion-lifecycle) gives each disposition's native state and close reason, and how a discussion with several observations is labeled and closed.
 - **Promotion.** The suggestion and the governing issue reference each other: the governing issue links the suggestion's entry, and a comment on the entry links the governing issue. From promotion on, every engineering decision, workflow record, independent review, and acceptance stays on the governing issue or pull request.
 
 ---

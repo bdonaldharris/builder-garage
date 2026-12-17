@@ -17,8 +17,8 @@ Each entry has:
 
 | Field | Value |
 | --- | --- |
-| `harness` | `claude-code`, `codex`, `copilot-cli`, `cursor`, or `warp-desktop`. Each harness may appear once. |
-| `scope` | `user`. Only user scope is supported ([#15 decision](https://github.com/bdonaldharris/builder-garage/issues/15#issuecomment-6837361506), item 2). |
+| `harness` | `claude-code`, `codex`, `copilot-cli`, `cursor`, `warp-desktop`, or `copilot-app`. Each harness may appear once. |
+| `scope` | `user` for the local harness targets; `project` for `copilot-app`. |
 | `path.override`, `path.default` | The confirmed path rule for the harness, exactly as in the table below. Where an override exists, it is used when its environment variable is set; Cursor and Warp desktop have no override. |
 | `confirmed_version` | The harness version with which the target's behavior was last confirmed |
 | `confirmed_on` | The date of that confirmation, written `YYYY-MM-DD` |
@@ -32,12 +32,13 @@ The supported targets and their path rules come from the [#37 decision](https://
 | `copilot-cli` | `$COPILOT_HOME/skills` | `~/.copilot/skills` |
 | `cursor` | none | `~/.cursor/skills` |
 | `warp-desktop` | none | `~/.warp/skills` |
+| `copilot-app` | none | `.github/skills` (relative to the project) |
 
-Garage does not manage `~/.agents/skills` or any other path. A project cannot add a target or change a path rule through configuration: the path fields must equal the confirmed rule, so a configuration cannot direct Garage to write anywhere else. `garage init --skill-target HARNESS@VERSION@YYYY-MM-DD` fills the scope and path rule for the harness.
+Garage does not manage `~/.agents/skills` or any other path. A project cannot add a target or change a path rule through configuration: the path fields must equal the confirmed rule, so a configuration cannot direct Garage to write anywhere else. `garage init --skill-target HARNESS@VERSION@YYYY-MM-DD` fills the scope and path rule for the harness. The `copilot-app` target writes project-scoped skills under `.github/skills`; its manifest and backups remain in Garage's user configuration state.
 
 ### Confirmation
 
-`confirmed_version` and `confirmed_on` record evidence about a harness's behavior. They are not a version requirement. When the installed harness version differs from the confirmed version, or cannot be determined, `garage skills install` and `garage skills verify` report the target as **Unverified** ([Skill installation](skill-installation.md#status)):
+`confirmed_version` and `confirmed_on` record evidence about a harness's behavior. They are not a version requirement. When the installed harness version differs from the confirmed version, or cannot be determined, `garage skills install` and `garage skills verify` report the target as **Unverified** ([Skill installation](skill-installation.md#status)). The `copilot-app` target has no executable version probe and is always reported unverified:
 - This is not an integrity failure.
 - The target's behavior must not be represented as confirmed until it is re-tested.
 - Re-testing records a new version and date through the project's normal review process.

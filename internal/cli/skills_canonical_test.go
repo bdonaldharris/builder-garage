@@ -548,6 +548,9 @@ func TestSuggestionSkillsShareOneDispositionsSection(t *testing.T) {
 		"| Recorded |", "| Promoted |", "| Deferred |", "| Declined |", "| Resolved |", "| Superseded |",
 		"decided by the Workflow Owner (E8), a human",
 		"It never establishes or authorizes one.",
+		"**In a GitHub Discussions backlog.** These rules apply only when the backlog is GitHub Discussions",
+		"only by an explicit Workflow Owner decision",
+		"](" + discussionsRecipe + "#discussion-lifecycle)",
 		"reference each other",
 	} {
 		if !strings.Contains(section, want) {
@@ -621,8 +624,8 @@ func TestDiscussionsRecipeIsIdenticalInEverySkillThatLinksIt(t *testing.T) {
 		t.Errorf("found %d of the %d suggestion skills", seen, len(dispositionSkills))
 	}
 	for _, op := range []string{"hasDiscussionsEnabled", "search(type: DISCUSSION", "gh search issues", "createDiscussion(",
-		"addDiscussionComment(", "replyToId", "node(id: $id)", "#discussioncomment-", "addLabelsToLabelable(", "closeDiscussion(",
-		"## Permissions"} {
+		"addDiscussionComment(", "replyToId", "node(id: $id)", "#discussioncomment-", "addLabelsToLabelable(", "removeLabelsFromLabelable(", "closeDiscussion(", "reopenDiscussion(",
+		"## Permissions", "## Discussion lifecycle", "Closed: `DUPLICATE`", "no disposition label"} {
 		if !strings.Contains(recipe, op) {
 			t.Errorf("%s does not cover %q", discussionsRecipe, op)
 		}

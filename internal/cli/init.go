@@ -530,11 +530,18 @@ func parseSkillTarget(v string) (skillTarget, error) {
 	}
 	return skillTarget{
 		Harness:          harness,
-		Scope:            scopeUser,
+		Scope:            skillTargetScope(harness),
 		Path:             rule,
 		ConfirmedVersion: strings.TrimSpace(parts[1]),
 		ConfirmedOn:      strings.TrimSpace(parts[2]),
 	}, nil
+}
+
+func skillTargetScope(harness string) string {
+	if harness == "copilot-app" {
+		return scopeProject
+	}
+	return scopeUser
 }
 
 // mergeSettings adds to base every setting of desired that base lacks. A

@@ -11,7 +11,7 @@ This recipe gives the GitHub API calls for a suggestions backlog (E7) kept in Gi
 | Reading: availability, categories, search, read-back, resolving a URL | none for a public repository; `repo` for a private one | Discussions: read; Metadata: read |
 | Searching issues | none for a public repository; `repo` for a private one | Issues: read |
 | Creating a discussion, commenting, replying | `public_repo` for a public repository; `repo` for a private one | Discussions: read and write |
-| Labeling or closing a discussion | `public_repo` for a public repository; `repo` for a private one | Discussions: read and write |
+| Labeling, unlabeling, closing, or reopening a discussion | `public_repo` for a public repository; `repo` for a private one | Discussions: read and write |
 
 A call refused for lack of permission is a routing failure, not a reason to ask for a broader token.
 
@@ -129,6 +129,40 @@ query($owner: String!, $name: String!, $number: Int!) {
 
 A discussion with more comments, or a comment with more replies, needs further pages: add `pageInfo { hasNextPage endCursor }` and pass `after:` with the cursor.
 
+## Discussion lifecycle
+
+A discussion's label and native state reflect the disposition recorded in it, and only after that disposition is recorded. The linking skill's "Suggestion dispositions (E7)" section says who decides a disposition, and when a closed discussion is reopened.
+
+| Disposition | Label | Native state |
+| --- | --- | --- |
+| Recorded | None | Open |
+| Promoted | The disposition's label | Open while the governing work is outstanding |
+| Deferred | The disposition's label | Open |
+| Resolved | The disposition's label | Closed: `RESOLVED` |
+| Declined | The disposition's label | Closed: `OUTDATED` |
+| Superseded by another discussion | The disposition's label | Closed: `DUPLICATE` |
+| Superseded by an issue or another durable record | The disposition's label | Closed: `OUTDATED` |
+
+The disposition's label is the label the project already uses for that disposition, if it has one. Without one, the discussion gets no label. Leave every other label, such as a classification label, in place.
+
+**Several observations in one discussion.** Each observation's disposition is recorded in a reply to that observation's comment.
+
+- **Open or closed.** The discussion stays open while any observation is *Recorded*, *Promoted*, or *Deferred*.
+- **Label.** It gets a disposition label only when every observation has the same disposition.
+- **Close reason.** When every observation is *Resolved*, *Declined*, or *Superseded*, but they differ, close it with:
+  1. `RESOLVED`, if any observation is *Resolved*;
+  2. otherwise `DUPLICATE`, if every observation is *Superseded* by another discussion;
+  3. otherwise `OUTDATED`.
+
+  Such a discussion gets no disposition label. Each observation's own disposition comment stays authoritative.
+
+**Order.** For each recorded disposition:
+
+1. post the disposition comment;
+2. add the new label, and remove the label of any disposition it replaces;
+3. close or reopen the discussion;
+4. read the discussion back, and confirm its comment, labels, and state.
+
 ## Label a discussion
 
 Labels only reflect a recorded disposition. Find an existing label; never create one:
@@ -147,13 +181,33 @@ mutation($id: ID!, $label: ID!) {
 }'
 ```
 
+To remove the label of a disposition that a later recorded disposition replaces:
+
+```sh
+gh api graphql -f id=DISCUSSION_ID -f label=LABEL_ID -f query='
+mutation($id: ID!, $label: ID!) {
+  removeLabelsFromLabelable(input: {labelableId: $id, labelIds: [$label]}) { clientMutationId }
+}'
+```
+
 ## Close a discussion
 
-Closing only reflects a recorded disposition. GitHub's reasons are `RESOLVED`, `OUTDATED`, and `DUPLICATE`, and none of them is a disposition:
+Closing only reflects a recorded disposition. GitHub's reasons are `RESOLVED`, `OUTDATED`, and `DUPLICATE`, and none of them is a disposition. [Discussion lifecycle](#discussion-lifecycle) gives the reason for each:
 
 ```sh
 gh api graphql -f id=DISCUSSION_ID -f reason=RESOLVED -f query='
 mutation($id: ID!, $reason: DiscussionCloseReason!) {
   closeDiscussion(input: {discussionId: $id, reason: $reason}) { discussion { url closed } }
+}'
+```
+
+## Reopen a discussion
+
+Reopening only reflects an explicit Workflow Owner decision, recorded in the discussion:
+
+```sh
+gh api graphql -f id=DISCUSSION_ID -f query='
+mutation($id: ID!) {
+  reopenDiscussion(input: {discussionId: $id}) { discussion { url closed } }
 }'
 ```

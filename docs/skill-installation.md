@@ -17,6 +17,7 @@
   | `copilot-cli` | `$COPILOT_HOME/skills`, or `~/.copilot/skills` |
   | `cursor` | `~/.cursor/skills` (no override) |
   | `warp-desktop` | `~/.warp/skills` (no override) |
+  | `copilot-app` | `.github/skills` in the current project (no override) |
 
 - **What Garage writes.** Garage writes only one directory per canonical skill, `<target>/<skill>/`, and one per delivered manual, `<target>/builder-garage-manual-<name>/`. It never changes or removes anything else in a target, such as `synced/`, `.trash/`, `.system/`, or another tool's skills.
 - **Its own state.** Garage keeps its manifest and backups under the user configuration directory (`os.UserConfigDir()`), in `builder-garage/`:
@@ -151,5 +152,5 @@ Ownership is per target directory. The last installation owns it, from whichever
 
 - Installing or verifying skills writes no GitHub state. It does not assign, invoke, wait for, or poll agents, and it does not advance workflow.
 - A Current result shows only that an installed copy matches this binary's embedded skills. It is not evidence that any workflow step happened.
-- Only user scope is supported. Project-scope installs are not.
+- Local harness targets remain user-scoped. The `copilot-app` target is project-scoped because the app consumes repository skills from `.github/skills`; its manifest and backups remain user-global.
 - The harness behavior behind the paths and collisions was confirmed on macOS by #37. Behavior on Linux and Windows has not been confirmed.
