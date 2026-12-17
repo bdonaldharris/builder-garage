@@ -130,6 +130,9 @@ type harnessCheck struct {
 }
 
 func checkHarness(ctx context.Context, env skillsEnv, target skillTarget) harnessCheck {
+	if target.Harness == "copilot-app" {
+		return harnessCheck{Reason: "the GitHub Copilot app has no stable executable version probe"}
+	}
 	observed, err := env.ProbeHarness(ctx, target.Harness)
 	switch {
 	case err != nil:
@@ -177,6 +180,22 @@ func resolveSkillRoot(rule skillPathRule, getenv func(string) string, home strin
 	return filepath.Join(home, filepath.FromSlash(defaultRest)), nil
 }
 
+func resolveTargetRoot(target skillTarget, projectDir string, getenv func(string) string, home string) (string, error) {
+	if target.Scope == scopeProject {
+		if target.Path.Override != "" {
+			return "", fmt.Errorf("project-scoped target %q cannot have a path override", target.Harness)
+		}
+		if !filepath.IsAbs(projectDir) {
+			return "", fmt.Errorf("the project directory %q is not absolute", projectDir)
+		}
+		if target.Path.Default == "" || filepath.IsAbs(target.Path.Default) || filepath.Clean(target.Path.Default) == "." || strings.HasPrefix(filepath.Clean(target.Path.Default), ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("unsupported project path rule %q", target.Path.Default)
+		}
+		return filepath.Join(projectDir, filepath.FromSlash(target.Path.Default)), nil
+	}
+	return resolveSkillRoot(target.Path, getenv, home)
+}
+
 // otherReadPaths returns the directories, besides the managed root, in which
 // the harness also loads user or project skills, as established by #37. A
 // same-named skill in one of them shadows or duplicates the managed copy.
@@ -197,6 +216,8 @@ func otherReadPaths(target resolvedTarget, projectDir, home string, getenv func(
 			paths = append(paths, agentsHome)
 		}
 		paths = append(paths, project(".github/skills"), project(".agents/skills"), project(".claude/skills"))
+	case "copilot-app":
+		paths = append(paths, project(".agents/skills"), project(".claude/skills"), filepath.Join(home, ".copilot", "skills"), agentsHome)
 	case "warp-desktop":
 		paths = append(paths, agentsHome,
 			filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".codex", "skills"), filepath.Join(home, ".cursor", "skills"),
@@ -728,7 +749,7 @@ func prepareSkills(ctx context.Context, env skillsEnv, cfg projectConfig, select
 		if len(selected) > 0 && !containsString(selected, t.Harness) {
 			continue
 		}
-		root, err := resolveSkillRoot(t.Path, env.Getenv, home)
+		root, err := resolveTargetRoot(t, env.WorkDir, env.Getenv, home)
 		if err != nil {
 			return skillsContext{}, fmt.Errorf("cannot resolve the %s skill target: %w", t.Harness, err)
 		}
@@ -895,7 +916,8 @@ func inspectTarget(ctx context.Context, env skillsEnv, sc skillsContext, target 
 			if h == target.Config.Harness {
 				continue
 			}
-			root, err := resolveSkillRoot(supportedSkillTargets[h], env.Getenv, sc.Home)
+			peer := skillTarget{Harness: h, Scope: skillTargetScope(h), Path: supportedSkillTargets[h]}
+			root, err := resolveTargetRoot(peer, sc.ProjectDir, env.Getenv, sc.Home)
 			if err != nil || filepath.Clean(scan.Collisions[i].Path) != filepath.Join(filepath.Clean(root), scan.Collisions[i].Skill) {
 				continue
 			}

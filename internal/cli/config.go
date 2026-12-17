@@ -241,6 +241,7 @@ const (
 	// repository's Discussion categories.
 	maxDiscussionCategories = 25
 	scopeUser               = "user"
+	scopeProject            = "project"
 
 	defaultIntegrationBranch = "staging"
 	defaultSuggestionsIssue  = "Application Improvement Suggestions"
@@ -256,9 +257,10 @@ var supportedSkillTargets = map[string]skillPathRule{
 	"copilot-cli":  {Override: "$COPILOT_HOME/skills", Default: "~/.copilot/skills"},
 	"cursor":       {Default: "~/.cursor/skills"},
 	"warp-desktop": {Default: "~/.warp/skills"},
+	"copilot-app":  {Default: ".github/skills"},
 }
 
-var supportedHarnesses = []string{"claude-code", "codex", "copilot-cli", "cursor", "warp-desktop"}
+var supportedHarnesses = []string{"claude-code", "codex", "copilot-cli", "cursor", "warp-desktop", "copilot-app"}
 
 // confirmedSkillTargets are the harness versions whose skill paths the #37
 // load test confirmed, and the date it did. Guided setup declares a chosen
@@ -269,6 +271,7 @@ var confirmedSkillTargets = map[string]struct{ Version, On string }{
 	"copilot-cli":  {"1.0.93-1", "2026-11-12"},
 	"cursor":       {"2026.11.19-f005e9d", "2026-11-20"},
 	"warp-desktop": {"unverified", "2026-12-05"},
+	"copilot-app":  {"unverified", "2026-12-17"},
 }
 
 // errNoConfig reports that the project has no configuration file.
@@ -492,8 +495,12 @@ func validateConfig(cfg projectConfig) configProblems {
 						field, target.Harness, rule.Override, rule.Default)
 				}
 			}
-			if target.Scope != scopeUser {
-				add("%s.scope must be %q, not %q", field, scopeUser, target.Scope)
+			allowedScope := scopeUser
+			if target.Harness == "copilot-app" {
+				allowedScope = scopeProject
+			}
+			if target.Scope != allowedScope {
+				add("%s.scope must be %q, not %q", field, allowedScope, target.Scope)
 			}
 			checkToken(&p, field+".confirmed_version", target.ConfirmedVersion)
 			if _, err := time.Parse(time.DateOnly, target.ConfirmedOn); err != nil {
