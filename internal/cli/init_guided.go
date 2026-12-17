@@ -432,6 +432,7 @@ var harnessNames = map[string]string{
 	"claude-code":  "Claude Code",
 	"codex":        "Codex",
 	"copilot-cli":  "GitHub Copilot CLI",
+	"copilot-app":  "GitHub Copilot app",
 	"cursor":       "Cursor",
 	"warp-desktop": "Warp desktop",
 }

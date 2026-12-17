@@ -49,17 +49,18 @@ type skillsFixture struct {
 
 func skillTargetYAML(harness, version string) string {
 	rule := supportedSkillTargets[harness]
+	scope := skillTargetScope(harness)
 	path := "      path:\n"
 	if rule.Override != "" {
 		path += fmt.Sprintf("        override: %s\n", rule.Override)
 	}
 	path += fmt.Sprintf("        default: %s\n", rule.Default)
 	return fmt.Sprintf(`    - harness: %s
-      scope: user
+      scope: %s
 %s
       confirmed_version: %s
       confirmed_on: "2026-11-12"
-`, harness, path, version)
+`, harness, scope, path, version)
 }
 
 func newSkillsFixture(t *testing.T, harnesses ...string) *skillsFixture {
@@ -108,7 +109,7 @@ func (f *skillsFixture) writeConfig(harnesses ...string) {
 	if len(harnesses) > 0 {
 		content += "tooling:\n  skill_targets:\n"
 		for _, h := range harnesses {
-			content += skillTargetYAML(h, map[string]string{"claude-code": "2.1.277", "codex": "0.137.0", "copilot-cli": "1.0.93-1", "cursor": "2026.11.19-f005e9d", "warp-desktop": "unverified"}[h])
+			content += skillTargetYAML(h, map[string]string{"claude-code": "2.1.277", "codex": "0.137.0", "copilot-cli": "1.0.93-1", "cursor": "2026.11.19-f005e9d", "warp-desktop": "unverified", "copilot-app": "unverified"}[h])
 		}
 	}
 	mustMkdir(f.t, filepath.Join(f.Project, garageDirName))
@@ -124,6 +125,7 @@ func (f *skillsFixture) root(harness string) string {
 		"copilot-cli":  filepath.Join(f.Home, ".copilot", "skills"),
 		"cursor":       filepath.Join(f.Home, ".cursor", "skills"),
 		"warp-desktop": filepath.Join(f.Home, ".warp", "skills"),
+		"copilot-app":  filepath.Join(f.Project, ".github", "skills"),
 	}[harness]
 }
 
@@ -323,6 +325,33 @@ func TestResolveCursorSkillRootHasNoOverride(t *testing.T) {
 	}
 	if got, err := resolveSkillRoot(rule, func(string) string { return filepath.Join(t.TempDir(), "ignored") }, home); err != nil || got != filepath.Join(home, ".cursor", "skills") {
 		t.Errorf("Cursor root = %q, %v", got, err)
+	}
+}
+
+func TestResolveCopilotAppSkillRootIsProjectScoped(t *testing.T) {
+	project := filepath.Join(t.TempDir(), "project")
+	target := skillTarget{Harness: "copilot-app", Scope: scopeProject, Path: supportedSkillTargets["copilot-app"]}
+	got, err := resolveTargetRoot(target, project, func(string) string { return "" }, filepath.Join(t.TempDir(), "home"))
+	if err != nil || got != filepath.Join(project, ".github", "skills") {
+		t.Fatalf("root = %q, %v", got, err)
+	}
+}
+
+func TestCopilotAppInstallUsesProjectRootAndSkipsProbe(t *testing.T) {
+	f := newSkillsFixture(t, "copilot-app")
+	if _, err := os.Stat(filepath.Join(f.Project, ".github", "skills")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("project target exists before install: %v", err)
+	}
+	out := f.mustInstall(installOptions{})
+	if !strings.Contains(out, "copilot-app  "+filepath.Join(f.Project, ".github", "skills")) ||
+		!strings.Contains(out, "harness Unverified: the GitHub Copilot app has no stable executable version probe") {
+		t.Fatalf("install output = %s", out)
+	}
+	if _, err := os.Stat(filepath.Join(f.Project, ".github", "skills", "alpha", "SKILL.md")); err != nil {
+		t.Fatalf("installed project skill: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.Home, ".github", "skills")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("unexpected home target: %v", err)
 	}
 }
 
