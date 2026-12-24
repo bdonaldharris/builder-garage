@@ -70,3 +70,15 @@ tooling:
         default: ~/.copilot/skills
       confirmed_version: 1.0.93-1
       confirmed_on: "2026-11-12"
+    - harness: copilot-app
+      scope: project
+      path:
+        default: .github/skills
+      confirmed_version: unverified
+      confirmed_on: "2026-12-17"
+    - harness: warp-desktop
+      scope: user
+      path:
+        default: ~/.warp/skills
+      confirmed_version: unverified
+      confirmed_on: "2026-12-05"
