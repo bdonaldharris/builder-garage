@@ -1,0 +1,1 @@
+{"name":"builder-garage-launch-video","private":true,"type":"module","scripts":{"render":"node render.mjs"},"dependencies":{"@fontsource/archivo":"^6.0.2","@fontsource/inter":"^6.0.2","@fontsource/jetbrains-mono":"^6.0.2","playwright-core":"^1.66.1"}}
