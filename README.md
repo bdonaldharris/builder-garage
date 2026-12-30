@@ -1,10 +1,10 @@
-<p align="center">
-  <img src="assets/branding/builder-garage-logo.png" alt="Builder Garage logo: a multitool badge" width="900">
-</p>
+![Builder Garage logo: a multitool badge](assets/branding/builder-garage-logo.png)
 
 **An Agentic Engineering System for Builders**
 
 Builder Garage is an open-source, project-embedded, extensible agentic engineering framework: a system of engineering practices, standards, architecture, roles, contracts, and workflows for responsible software construction with AI agents.
+
+https://github.com/user-attachments/assets/b58c1c39-ba43-4f25-8ff0-78dd79caf7a5
 
 ## Project status
 
